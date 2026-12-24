@@ -2,6 +2,10 @@
 
 Give people in your home a simple phone dashboard. You choose what each person can see and control, such as dimming the living room lights or checking whether the car is charging.
 
+[Add Resident Access to the Home Assistant app store](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FAndyJayVee%2Fresident-access-for-home-assistant)
+
+On your phone, connect to Home Assistant (use Tailscale if needed). Tap the link, confirm **Add**, then open **Resident Access → Install**. If prompted for your Home Assistant address, use the address you normally open. For a private repository, the Home Assistant Supervisor must already have GitHub read access.
+
 ## If you received an invitation
 
 1. **Open the link** on your phone. Enter the username you received, choose a passphrase of at least 16 characters and give your phone a name.
@@ -14,7 +18,8 @@ On Android, you can add the dashboard to your home screen from the Chrome menu.
 
 **Already added the repository?** In the Home Assistant app store select **Resident Access → Install → Start → Open web UI**. Sign in to Home Assistant as an administrator. The setup guide inside the app walks you through sharing your first control and approving a phone. An existing admin passphrase is still required if one was configured.
 
-[Add this repository to Home Assistant](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FAndyJayVee%2Fresident-access-for-home-assistant). Your Supervisor needs read access to the repository. If it cannot read a private repository, use the [local installation instructions](host/DOCS.md#install-the-host-app). The resident phone app needs its own [HTTPS address](host/DOCS.md#install-the-host-app).
+
+For resident phone access, configure the [resident HTTPS address](host/DOCS.md#install-the-host-app).
 
 To share your first light:
 
