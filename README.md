@@ -12,7 +12,15 @@ On Android, you can add the dashboard to your home screen from the Chrome menu.
 
 ## If you manage the home
 
-**First time?** Install Resident Access in Home Assistant OS and set up a secure web address for residents. The [installation guide](host/DOCS.md#install-the-host-app) covers both steps.
+**Install on your own Home Assistant OS:** download [the standalone installer for 0.3.0](installers/0.3.0/install-resident-access.sh) using **Download raw file**. Place it in your Home Assistant configuration folder. In the Home Assistant Terminal, run:
+
+```sh
+sh /config/install-resident-access.sh
+```
+
+It copies the bundled app, refreshes the store and installs Resident Access. The terminal needs write access to `/addons` and the Home Assistant CLI. Open **Settings → Apps → Resident Access**, set **Admin passphrase**, save and select **Start**. To connect residents’ phones, follow the [HTTPS setup instructions](host/DOCS.md#install-the-host-app).
+
+If your Supervisor already has read access to this Git repository, you can instead [add the repository in Home Assistant](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FAndyJayVee%2Fresident-access-for-home-assistant) and install from the store.
 
 To share your first light:
 
