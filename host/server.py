@@ -1,0 +1,291 @@
+import asyncio
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import sqlite3
+import time
+from pathlib import Path
+
+from aiohttp import ClientError, ClientSession, ClientTimeout, web
+
+ROOT = Path(__file__).parent
+ACTIONS = {
+    "light": ["bekijken", "aan", "uit", "dimmen"],
+    "switch": ["bekijken", "aan", "uit"],
+    "automation": ["bekijken", "starten", "inschakelen", "uitschakelen"],
+    "script": ["bekijken", "starten"],
+}
+SERVICES = {"aan": "turn_on", "uit": "turn_off", "inschakelen": "turn_on",
+            "uitschakelen": "turn_off", "dimmen": "turn_on", "starten": "turn_on"}
+PAGES = ("Lichten","Verwarming","Ventilatie","Laadpaal","Energie","Batterijen","Metingen","Media","Danfoss","Overig")
+ENTITY = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
+COOKIE = "__Host-mijnhuis"
+now = lambda: int(time.time())
+
+
+def check(ok, error=web.HTTPBadRequest):
+    if not ok:
+        raise error()
+
+
+def label(value):
+    check(isinstance(value, str) and 0 < len(value.strip()) <= 100)
+    return value.strip()
+
+
+def digest(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def derive(password, salt):
+    return hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=2**17,
+                          r=8, p=1, maxmem=256*1024**2).hex()
+
+
+def permissions(db, entity, group, device):
+    def get(kind, target):
+        row = db.execute("SELECT actions FROM rules WHERE entity=? AND kind=? AND target=?",
+                         (entity, kind, target)).fetchone()
+        return set(json.loads(row[0])) if row else None
+    allowed = (get("expose", "*") or set()) & (get("group", group) or set())
+    limit = get("device", device)
+    return allowed if limit is None else allowed & limit
+
+
+def database(path):
+    db = sqlite3.connect(path)
+    db.row_factory = sqlite3.Row
+    db.executescript("""
+    CREATE TABLE IF NOT EXISTS groups(name TEXT PRIMARY KEY);
+    INSERT OR IGNORE INTO groups VALUES ('Bewoners'),('Gasten'),('Wandpaneel');
+    CREATE TABLE IF NOT EXISTS users(name TEXT PRIMARY KEY, grp TEXT NOT NULL, salt TEXT, pw TEXT,
+                                      invitation TEXT, expires INTEGER);
+    CREATE TABLE IF NOT EXISTS devices(id TEXT PRIMARY KEY, name TEXT, user TEXT, token TEXT UNIQUE,
+                                        approved INTEGER, expires INTEGER);
+    CREATE TABLE IF NOT EXISTS pages(entity TEXT PRIMARY KEY, page TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS rules(entity TEXT, kind TEXT, target TEXT, actions TEXT,
+                                      PRIMARY KEY(entity, kind, target));
+    CREATE TABLE IF NOT EXISTS attempts(bucket TEXT PRIMARY KEY, hits INTEGER, until_ts INTEGER);
+    """)
+    return db
+
+
+def routes(db, ha, admin_key, admin=False, ingress_peer="172.30.32.2"):
+    lock = asyncio.Lock()
+
+    @web.middleware
+    async def guard(req, handler):
+        if admin:
+            check(req.remote == ingress_peer, web.HTTPForbidden)
+        if req.method == "POST":
+            check(req.content_type == "application/json" and req.headers.get("X-Mijn-Huis") == "1",
+                  web.HTTPForbidden)
+        try:
+            resp = await handler(req)
+        except (ValueError, KeyError, TypeError):
+            raise web.HTTPBadRequest()
+        except (ClientError, TimeoutError):
+            raise web.HTTPBadGateway(text="Home Assistant is onbereikbaar")
+        resp.headers.update({"Cache-Control":"no-store", "X-Content-Type-Options":"nosniff",
+                             "Referrer-Policy":"no-referrer",
+                             "Content-Security-Policy":"default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'"})
+        return resp
+
+    app = web.Application(middlewares=[guard], client_max_size=16*1024)
+    folder = ROOT / ("admin" if admin else "web")
+    for path in folder.iterdir():
+        if path.is_file():
+            async def static(req, file=path):
+                return web.FileResponse(file)
+            app.router.add_get("/" + path.name, static)
+            if path.name == "index.html":
+                app.router.add_get("/", static)
+
+    def throttle(bucket, limit):
+        with db:
+            db.execute("DELETE FROM attempts WHERE until_ts<=?", (now(),))
+            db.execute("INSERT INTO attempts VALUES(?,1,?) ON CONFLICT(bucket) DO UPDATE SET hits=hits+1",
+                       (bucket, now()+300))
+            hits = db.execute("SELECT hits FROM attempts WHERE bucket=?", (bucket,)).fetchone()[0]
+        check(hits <= limit, web.HTTPTooManyRequests)
+
+    async def api(req):
+        op = req.match_info["op"]
+        data = await req.json()
+        check(isinstance(data, dict))
+        if admin:
+            supplied = req.headers.get("X-Beheer", "")
+            if not admin_key or not hmac.compare_digest(supplied.encode(), admin_key.encode()):
+                throttle("beheer", 10)
+                raise web.HTTPForbidden()
+            if op == "config":
+                states, devices = await ha.catalog()
+                return web.json_response({
+                    "entities": states, "groups": [r[0] for r in db.execute("SELECT name FROM groups")],
+                    "devices": [dict(r) for r in db.execute("SELECT id,name,user,approved FROM devices WHERE expires>?",(now(),))],
+                    "users": [dict(r) for r in db.execute("SELECT name,grp FROM users")],
+                    "rules": [dict(r) | {"actions":json.loads(r["actions"])} for r in db.execute("SELECT * FROM rules")],
+                    "pages":dict(db.execute("SELECT entity,page FROM pages")), "pageNames":PAGES, "haDevices": devices})
+            with db:
+                if op == "group":
+                    db.execute("INSERT OR IGNORE INTO groups VALUES(?)",(label(data["name"]),))
+                elif op in ("invite","membership"):
+                    user, grp = label(data["user"]), label(data["group"])
+                    check(db.execute("SELECT 1 FROM groups WHERE name=?", (grp,)).fetchone())
+                    if op == "membership":
+                        check(db.execute("UPDATE users SET grp=? WHERE name=?", (grp,user)).rowcount)
+                    else:
+                        code = secrets.token_urlsafe(24)
+                        check(not db.execute("SELECT 1 FROM users WHERE name=? AND pw IS NOT NULL",(user,)).fetchone())
+                        db.execute("INSERT OR REPLACE INTO users VALUES(?,?,NULL,NULL,?,?)",
+                                   (user,grp,digest(code),now()+86400))
+                        return web.json_response({"code":code})
+                elif op == "remove-user":
+                    user=label(data["user"])
+                    db.execute("DELETE FROM rules WHERE kind='device' AND target IN (SELECT id FROM devices WHERE user=?)",(user,))
+                    db.execute("DELETE FROM devices WHERE user=?",(user,))
+                    db.execute("DELETE FROM users WHERE name=?",(user,))
+                elif op in ("approve","revoke"):
+                    device = label(data["device"])
+                    if op == "approve":
+                        check(db.execute("UPDATE devices SET approved=1,expires=? WHERE id=? AND approved=0 AND expires>?",
+                                         (now()+30*86400,device,now())).rowcount)
+                    else:
+                        db.execute("DELETE FROM devices WHERE id=?", (device,))
+                        db.execute("DELETE FROM rules WHERE kind='device' AND target=?", (device,))
+                elif op == "rule":
+                    entity, kind, target = data["entity"],data["kind"],data["target"]
+                    check(ENTITY.fullmatch(entity) and kind in ("expose","group","device"))
+                    if kind=="expose":
+                        check(target=="*")
+                        if "page" in data:
+                            check(data["page"] in PAGES)
+                            db.execute("INSERT OR REPLACE INTO pages VALUES(?,?)",(entity,data["page"]))
+                    else:
+                        table, col = ("groups","name") if kind=="group" else ("devices","id")
+                        check(db.execute(f"SELECT 1 FROM {table} WHERE {col}=?", (target,)).fetchone())
+                    actions = data["actions"]
+                    if actions is None and kind=="device":
+                        db.execute("DELETE FROM rules WHERE entity=? AND kind=? AND target=?", (entity,kind,target))
+                    else:
+                        check(isinstance(actions,list) and set(actions)<=set(ACTIONS.get(entity.split('.')[0],["bekijken"])))
+                        db.execute("INSERT OR REPLACE INTO rules VALUES(?,?,?,?)",(entity,kind,target,json.dumps(actions)))
+                else:
+                    raise web.HTTPNotFound()
+            return web.json_response({"ok":True})
+        if op == "login":
+            user, password, name = label(data["user"]), data["password"], label(data["device"])
+            check(isinstance(password,str) and 16<=len(password)<=256)
+            throttle("login:all",80)
+            throttle("login:"+user,10)
+            async with lock:
+                row = db.execute("SELECT * FROM users WHERE name=?",(user,)).fetchone()
+                salt = row["salt"] if row and row["salt"] else secrets.token_hex(16)
+                hashed = await asyncio.to_thread(derive,password,salt)
+                with db:
+                    if row and row["pw"] is None:
+                        check(db.execute("UPDATE users SET salt=?,pw=?,invitation=NULL WHERE name=? AND pw IS NULL AND invitation=? AND expires>?",
+                              (salt,hashed,user,digest(data.get("invite","")),now())).rowcount, web.HTTPUnauthorized)
+                    else:
+                        check(row and hmac.compare_digest(hashed,row["pw"]),web.HTTPUnauthorized)
+                    device, token = secrets.token_hex(8), secrets.token_urlsafe(32)
+                    db.execute("DELETE FROM devices WHERE expires<=?",(now(),))
+                    db.execute("INSERT INTO devices VALUES(?,?,?,?,0,?)",(device,name,user,digest(token),now()+900))
+            res=web.json_response({"device":device})
+            res.set_cookie(COOKIE,token,secure=True,httponly=True,samesite="Strict",path="/",max_age=30*86400)
+            return res
+        token = digest(req.cookies.get(COOKIE,""))
+        row = db.execute("SELECT d.id,d.approved,u.grp FROM devices d JOIN users u ON u.name=d.user WHERE d.token=? AND d.expires>?",(token,now())).fetchone()
+        check(row,web.HTTPUnauthorized)
+        if op=="logout":
+            with db:
+                db.execute("DELETE FROM devices WHERE token=?",(token,))
+            return web.json_response({"ok":True})
+        check(row["approved"],web.HTTPForbidden)
+        def allowed(entity):
+            return permissions(db,entity,row["grp"],row["id"])
+        if op=="home":
+            states=await ha.states()
+            row = db.execute("SELECT d.id,u.grp FROM devices d JOIN users u ON u.name=d.user WHERE d.token=? AND d.approved=1 AND d.expires>?", (token,now())).fetchone()
+            check(row,web.HTTPUnauthorized)
+            pages=dict(db.execute("SELECT entity,page FROM pages"))
+            result=[]
+            for state in states:
+                entity=state["entity_id"]
+                actions=allowed(entity)
+                if actions:
+                    result.append({"page":pages.get(entity,{"light":"Lichten","climate":"Verwarming","media_player":"Media"}.get(entity.split(".")[0],"Overig")),"entity":entity,"name":state["attributes"].get("friendly_name",entity),
+                                   "state":state["state"] if "bekijken" in actions else None,"actions":sorted(actions)})
+            return web.json_response(result)
+        if op=="act":
+            entity, action=data["entity"],data["action"]
+            check(ENTITY.fullmatch(entity) and action in SERVICES and action in allowed(entity),web.HTTPForbidden)
+            payload={"entity_id":entity}
+            domain=entity.split(".")[0]
+            service=SERVICES[action]
+            if action=="dimmen":
+                value=data["value"]
+                check(type(value) is int and 0<=value<=100)
+                payload["brightness_pct"]=value
+            if domain=="automation" and action=="starten":
+                service="trigger"
+                payload["skip_condition"]=False
+            await ha.call(domain,service,payload)
+            return web.json_response({"ok":True})
+        raise web.HTTPNotFound()
+    app.router.add_post("/api/{op}",api)
+    return app
+
+
+class HomeAssistant:
+    def __init__(self, client, token):
+        self.client,self.token=client,token
+        self.base="http://supervisor/core/api"
+
+    async def states(self):
+        async with self.client.get(self.base+"/states") as res:
+            res.raise_for_status()
+            return await res.json()
+
+    async def catalog(self):
+        states=await self.states()
+        async with self.client.ws_connect(self.base+"/websocket") as ws:
+            await ws.receive_json(timeout=8)
+            await ws.send_json({"type":"auth","access_token":self.token})
+            check((await ws.receive_json(timeout=8))["type"]=="auth_ok",web.HTTPBadGateway)
+            async def registry(i,kind):
+                await ws.send_json({"id":i,"type":"config/"+kind+"/list"})
+                reply=await ws.receive_json(timeout=8)
+                return reply.get("result",[]) if reply.get("success") else []
+            entities=await registry(1,"entity_registry")
+            devices=await registry(2,"device_registry")
+        mapping={e["entity_id"]:e.get("device_id") for e in entities}
+        return [{"id":s["entity_id"],"name":s["attributes"].get("friendly_name",s["entity_id"]),
+                 "device":mapping.get(s["entity_id"]),"actions":ACTIONS.get(s["entity_id"].split(".")[0],["bekijken"])}
+                for s in states], {d["id"]:d.get("name_by_user") or d.get("name") or d["id"] for d in devices}
+
+    async def call(self,domain,service,data):
+        async with self.client.post(f"{self.base}/services/{domain}/{service}",json=data) as res:
+            res.raise_for_status()
+
+
+async def main():
+    key=json.loads(Path("/data/options.json").read_text())["beheerwachtzin"]
+    if len(key)<16:
+        raise SystemExit("Vul eerst een beheerwachtzin van minimaal 16 tekens in bij Configuratie.")
+    token=os.environ["SUPERVISOR_TOKEN"]
+    db=database("/data/mijnhuis.sqlite")
+    async with ClientSession(headers={"Authorization":"Bearer "+token},timeout=ClientTimeout(total=12)) as client:
+        ha=HomeAssistant(client,token)
+        for admin,port in [(True,8099),(False,8100)]:
+            runner=web.AppRunner(routes(db,ha,key,admin),access_log=None)
+            await runner.setup()
+            await web.TCPSite(runner,"0.0.0.0",port).start()
+        await asyncio.Event().wait()
+
+
+if __name__=="__main__":
+    asyncio.run(main())

@@ -1,0 +1,5 @@
+<!doctype html><html lang="nl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="style.css"><title>Toegangsbeheer</title><main><header>Mijn huis</header><h1>Toegangsbeheer</h1><form id="unlock"><label>Beheerwachtzin<input type="password" id="key" required></label><button>Open beheer</button></form><p id="status" role="status"></p><section id="manage" hidden>
+<h2>Toegangen</h2><label>Apparaat of functie<select id="haDevice"></select></label><label>Entiteit<select id="entity"></select></label><div id="layers"></div>
+<h2>Gebruikersgroepen</h2><form id="groupForm"><label>Nieuwe groep<input id="groupName" required></label><button>Toevoegen</button></form>
+<h2>Bewoners</h2><form id="inviteForm"><label>Gebruikersnaam<input id="user" required></label><label>Groep<select id="group"></select></label><button>Uitnodiging maken</button></form><p id="code"></p><div id="members"></div>
+<h2>Gekoppelde en nieuwe toestellen</h2><button id="refresh">Vernieuwen</button><div id="devices"></div></section></main><script src="admin.js" defer></script></html>

@@ -1,0 +1,50 @@
+const $=id=>document.getElementById(id);
+let config,key;
+function el(tag,text){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;}
+function options(select,pairs){const old=select.value;select.replaceChildren();for(const [v,t] of pairs)select.add(new Option(t,v));if(pairs.some(p=>p[0]===old))select.value=old;}
+async function api(op,data={}){const r=await fetch('api/'+op,{method:'POST',headers:{'Content-Type':'application/json','X-Mijn-Huis':'1','X-Beheer':key},body:JSON.stringify(data)});if(!r.ok)throw Error('Verzoek mislukt ('+r.status+'). Controleer de invoer en verbinding.');return r.json();}
+function run(fn){return async e=>{e?.preventDefault();try{await fn();}catch(err){$('status').textContent=err.message;}};}
+function btn(text,fn){const b=el('button',text);b.type='button';b.onclick=run(fn);return b;}
+function filtered(){const dev=$('haDevice').value;return config.entities.filter(e=>(e.device||'')===dev);}
+function entities(){options($('entity'),filtered().map(e=>[e.id,e.name+' · '+e.id])); layers();}
+function layers(){
+ const list=$('layers');list.replaceChildren();const e=config.entities.find(x=>x.id===$('entity').value);if(!e)return;
+ const rule=(k,t)=>config.rules.find(r=>r.entity===e.id&&r.kind===k&&r.target===t)?.actions;
+ for(const [kind,title,targets] of [
+   ['expose','1 · Openstellen',[['*','Beschikbaar voor de huisapp']]],
+   ['group','2 · Beperk per groep',config.groups.map(g=>[g,g])],
+   ['device','3 · Beperk per toestel (optioneel)',config.devices.filter(d=>d.approved).map(d=>[d.id,d.name+' · '+d.user])]
+ ]){
+  const box=el('fieldset');box.append(el('legend',title));list.append(box);
+  if(!targets.length){box.append('Geen gekoppelde toestellen.');continue;}
+  const select=el('select');options(select,targets);box.append(select);const editor=el('div');box.append(editor);
+  function paint(){editor.replaceChildren();const id=select.value, current=rule(kind,id);
+    const device=config.devices.find(d=>d.id===id), group=config.users.find(u=>u.name===device?.user)?.grp;
+    const exposed=rule('expose','*')||[];
+    const choices=kind==='expose'?e.actions:exposed.filter(a=>kind!=='device'||(rule('group',group)||[]).includes(a));
+    const selected=current??(kind==='device'?choices:[]);
+    const page=el('select');
+    if(kind==='expose'){const l=el('label','Dashboard');options(page,config.pageNames.map(n=>[n,n]));page.value=config.pages[e.id]||({light:'Lichten',climate:'Verwarming',media_player:'Media'}[e.id.split('.')[0]]||'Overig');l.append(page);editor.append(l);}
+    const controls=choices.map(a=>{const l=el('label'),i=el('input');i.type='checkbox';i.checked=selected.includes(a);l.append(i,' '+a);editor.append(l);return [a,i];});
+    if(!choices.length)editor.append(el('p','De bovenliggende laag staat geen acties toe.'));
+    async function save(actions){await api('rule',{entity:e.id,kind,target:id,actions,...(kind==='expose'?{page:page.value}:{})});await load();$('status').textContent='Toegang opgeslagen.';}
+    editor.append(btn('Opslaan',()=>save(controls.filter(x=>x[1].checked).map(x=>x[0]))));
+    if(kind==='device')editor.append(btn('Groepsrechten volgen',()=>save(null)));
+  }
+  select.onchange=paint;paint();
+ }
+}
+async function load(){
+ config=await api('config');$('manage').hidden=false;$('unlock').hidden=true;
+ options($('haDevice'),[['','Zonder gekoppeld apparaat'],...Object.entries(config.haDevices).sort((a,b)=>a[1].localeCompare(b[1]))]);entities();
+ options($('group'),config.groups.map(g=>[g,g]));$('members').replaceChildren();$('devices').replaceChildren();
+ for(const u of config.users){const row=el('article'),sel=el('select');options(sel,config.groups.map(g=>[g,g]));sel.value=u.grp;
+ row.append(el('h2',u.name),sel,btn('Groep wijzigen',async()=>{await api('membership',{user:u.name,group:sel.value});await load();}));row.append(btn('Bewoner verwijderen',async()=>{if(confirm('Bewoner en alle toesteltoegang verwijderen?')){await api('remove-user',{user:u.name});await load();}}));$('members').append(row);}
+ for(const d of config.devices){const row=el('article');row.append(el('h2',d.name),el('p',d.user+' · '+d.id));
+ if(!d.approved)row.append(btn('Goedkeuren',async()=>{await api('approve',{device:d.id});await load();}));
+ row.append(btn('Intrekken',async()=>{await api('revoke',{device:d.id});await load();}));$('devices').append(row);}
+}
+$('haDevice').onchange=entities;$('entity').onchange=layers;$('refresh').onclick=run(load);
+$('unlock').onsubmit=run(async()=>{key=$('key').value;await load();$('key').value='';$('status').textContent='';});
+$('groupForm').onsubmit=run(async()=>{await api('group',{name:$('groupName').value});$('groupName').value='';await load();});
+$('inviteForm').onsubmit=run(async()=>{const r=await api('invite',{user:$('user').value,group:$('group').value});$('code').textContent='Deel deze eenmalige code privé (24 uur geldig): '+r.code;await load();});

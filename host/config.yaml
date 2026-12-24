@@ -1,0 +1,20 @@
+name: Mijn huis
+slug: mijn_huis
+description: Bewonerstoegang en mobiele huisbediening
+version: 0.1.0
+arch: [amd64, aarch64]
+startup: application
+boot: auto
+init: false
+homeassistant_api: true
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:home-lock
+ports:
+  8100/tcp: null
+ports_description:
+  8100/tcp: Bewonersapp achter een HTTPS-proxy
+options:
+  beheerwachtzin: ""
+schema:
+  beheerwachtzin: password
