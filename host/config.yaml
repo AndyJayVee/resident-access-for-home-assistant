@@ -1,7 +1,7 @@
-name: Mijn huis
+name: Resident Access
 slug: mijn_huis
-description: Bewonerstoegang en mobiele huisbediening
-version: 0.1.0
+description: Manage resident access to selected Home Assistant controls
+version: 0.2.0
 arch: [amd64, aarch64]
 startup: application
 boot: auto
@@ -13,7 +13,7 @@ panel_icon: mdi:home-lock
 ports:
   8100/tcp: null
 ports_description:
-  8100/tcp: Bewonersapp achter een HTTPS-proxy
+  8100/tcp: Resident app behind an HTTPS reverse proxy
 options:
   beheerwachtzin: ""
 schema:

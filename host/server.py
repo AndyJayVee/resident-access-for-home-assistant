@@ -13,14 +13,14 @@ from aiohttp import ClientError, ClientSession, ClientTimeout, web
 
 ROOT = Path(__file__).parent
 ACTIONS = {
-    "light": ["bekijken", "aan", "uit", "dimmen"],
-    "switch": ["bekijken", "aan", "uit"],
-    "automation": ["bekijken", "starten", "inschakelen", "uitschakelen"],
-    "script": ["bekijken", "starten"],
+    "light": ["view", "on", "off", "dim"],
+    "switch": ["view", "on", "off"],
+    "automation": ["view", "run", "enable", "disable"],
+    "script": ["view", "run"],
 }
-SERVICES = {"aan": "turn_on", "uit": "turn_off", "inschakelen": "turn_on",
-            "uitschakelen": "turn_off", "dimmen": "turn_on", "starten": "turn_on"}
-PAGES = ("Lichten","Verwarming","Ventilatie","Laadpaal","Energie","Batterijen","Metingen","Media","Danfoss","Overig")
+SERVICES = {"on": "turn_on", "off": "turn_off", "enable": "turn_on",
+            "disable": "turn_off", "dim": "turn_on", "run": "turn_on"}
+PAGES = ("Lights","Heating","Ventilation","EV charging","Energy","Batteries","Measurements","Media","Danfoss","Other")
 ENTITY = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
 COOKIE = "__Host-mijnhuis"
 now = lambda: int(time.time())
@@ -60,7 +60,6 @@ def database(path):
     db.row_factory = sqlite3.Row
     db.executescript("""
     CREATE TABLE IF NOT EXISTS groups(name TEXT PRIMARY KEY);
-    INSERT OR IGNORE INTO groups VALUES ('Bewoners'),('Gasten'),('Wandpaneel');
     CREATE TABLE IF NOT EXISTS users(name TEXT PRIMARY KEY, grp TEXT NOT NULL, salt TEXT, pw TEXT,
                                       invitation TEXT, expires INTEGER);
     CREATE TABLE IF NOT EXISTS devices(id TEXT PRIMARY KEY, name TEXT, user TEXT, token TEXT UNIQUE,
@@ -70,6 +69,18 @@ def database(path):
                                       PRIMARY KEY(entity, kind, target));
     CREATE TABLE IF NOT EXISTS attempts(bucket TEXT PRIMARY KEY, hits INTEGER, until_ts INTEGER);
     """)
+    # Preserve user-defined group identities, including names that resemble translated defaults.
+    with db:
+        if not db.execute("SELECT 1 FROM groups LIMIT 1").fetchone():
+            db.executemany("INSERT INTO groups VALUES(?)", [(name,) for name in ("Residents", "Guests", "Wall panel")])
+        if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+            old_actions = {'bekijken': 'view', 'aan': 'on', 'uit': 'off', 'dimmen': 'dim', 'starten': 'run', 'inschakelen': 'enable', 'uitschakelen': 'disable'}
+            for row in db.execute("SELECT rowid,actions FROM rules").fetchall():
+                translated = [old_actions.get(action, action) for action in json.loads(row["actions"])]
+                db.execute("UPDATE rules SET actions=? WHERE rowid=?", (json.dumps(translated), row["rowid"]))
+            for old, new in {'Lichten': 'Lights', 'Verwarming': 'Heating', 'Ventilatie': 'Ventilation', 'Laadpaal': 'EV charging', 'Energie': 'Energy', 'Batterijen': 'Batteries', 'Metingen': 'Measurements', 'Overig': 'Other'}.items():
+                db.execute("UPDATE pages SET page=? WHERE page=?", (new, old))
+            db.execute("PRAGMA user_version=1")
     return db
 
 
@@ -81,14 +92,14 @@ def routes(db, ha, admin_key, admin=False, ingress_peer="172.30.32.2"):
         if admin:
             check(req.remote == ingress_peer, web.HTTPForbidden)
         if req.method == "POST":
-            check(req.content_type == "application/json" and req.headers.get("X-Mijn-Huis") == "1",
+            check(req.content_type == "application/json" and req.headers.get("X-Resident-Access") == "1",
                   web.HTTPForbidden)
         try:
             resp = await handler(req)
         except (ValueError, KeyError, TypeError):
             raise web.HTTPBadRequest()
         except (ClientError, TimeoutError):
-            raise web.HTTPBadGateway(text="Home Assistant is onbereikbaar")
+            raise web.HTTPBadGateway(text="Home Assistant is unreachable")
         resp.headers.update({"Cache-Control":"no-store", "X-Content-Type-Options":"nosniff",
                              "Referrer-Policy":"no-referrer",
                              "Content-Security-Policy":"default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'"})
@@ -117,9 +128,9 @@ def routes(db, ha, admin_key, admin=False, ingress_peer="172.30.32.2"):
         data = await req.json()
         check(isinstance(data, dict))
         if admin:
-            supplied = req.headers.get("X-Beheer", "")
+            supplied = req.headers.get("X-Admin-Passphrase", "")
             if not admin_key or not hmac.compare_digest(supplied.encode(), admin_key.encode()):
-                throttle("beheer", 10)
+                throttle("admin", 10)
                 raise web.HTTPForbidden()
             if op == "config":
                 states, devices = await ha.catalog()
@@ -171,7 +182,7 @@ def routes(db, ha, admin_key, admin=False, ingress_peer="172.30.32.2"):
                     if actions is None and kind=="device":
                         db.execute("DELETE FROM rules WHERE entity=? AND kind=? AND target=?", (entity,kind,target))
                     else:
-                        check(isinstance(actions,list) and set(actions)<=set(ACTIONS.get(entity.split('.')[0],["bekijken"])))
+                        check(isinstance(actions,list) and set(actions)<=set(ACTIONS.get(entity.split('.')[0],["view"])))
                         db.execute("INSERT OR REPLACE INTO rules VALUES(?,?,?,?)",(entity,kind,target,json.dumps(actions)))
                 else:
                     raise web.HTTPNotFound()
@@ -217,8 +228,8 @@ def routes(db, ha, admin_key, admin=False, ingress_peer="172.30.32.2"):
                 entity=state["entity_id"]
                 actions=allowed(entity)
                 if actions:
-                    result.append({"page":pages.get(entity,{"light":"Lichten","climate":"Verwarming","media_player":"Media"}.get(entity.split(".")[0],"Overig")),"entity":entity,"name":state["attributes"].get("friendly_name",entity),
-                                   "state":state["state"] if "bekijken" in actions else None,"actions":sorted(actions)})
+                    result.append({"page":pages.get(entity,{"light":"Lights","climate":"Heating","media_player":"Media"}.get(entity.split(".")[0],"Other")),"entity":entity,"name":state["attributes"].get("friendly_name",entity),
+                                   "state":state["state"] if "view" in actions else None,"actions":sorted(actions)})
             return web.json_response(result)
         if op=="act":
             entity, action=data["entity"],data["action"]
@@ -226,11 +237,11 @@ def routes(db, ha, admin_key, admin=False, ingress_peer="172.30.32.2"):
             payload={"entity_id":entity}
             domain=entity.split(".")[0]
             service=SERVICES[action]
-            if action=="dimmen":
+            if action=="dim":
                 value=data["value"]
                 check(type(value) is int and 0<=value<=100)
                 payload["brightness_pct"]=value
-            if domain=="automation" and action=="starten":
+            if domain=="automation" and action=="run":
                 service="trigger"
                 payload["skip_condition"]=False
             await ha.call(domain,service,payload)
@@ -264,7 +275,7 @@ class HomeAssistant:
             devices=await registry(2,"device_registry")
         mapping={e["entity_id"]:e.get("device_id") for e in entities}
         return [{"id":s["entity_id"],"name":s["attributes"].get("friendly_name",s["entity_id"]),
-                 "device":mapping.get(s["entity_id"]),"actions":ACTIONS.get(s["entity_id"].split(".")[0],["bekijken"])}
+                 "device":mapping.get(s["entity_id"]),"actions":ACTIONS.get(s["entity_id"].split(".")[0],["view"])}
                 for s in states], {d["id"]:d.get("name_by_user") or d.get("name") or d["id"] for d in devices}
 
     async def call(self,domain,service,data):
@@ -275,7 +286,7 @@ class HomeAssistant:
 async def main():
     key=json.loads(Path("/data/options.json").read_text())["beheerwachtzin"]
     if len(key)<16:
-        raise SystemExit("Vul eerst een beheerwachtzin van minimaal 16 tekens in bij Configuratie.")
+        raise SystemExit("Set an admin passphrase of at least 16 characters in Configuration.")
     token=os.environ["SUPERVISOR_TOKEN"]
     db=database("/data/mijnhuis.sqlite")
     async with ClientSession(headers={"Authorization":"Bearer "+token},timeout=ClientTimeout(total=12)) as client:

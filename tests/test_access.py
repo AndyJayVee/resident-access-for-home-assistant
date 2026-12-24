@@ -11,7 +11,7 @@ class FakeHA:
     def __init__(self):
         self.calls=[]
     async def states(self):
-        return [{"entity_id":"light.test","state":"off","attributes":{"friendly_name":"Testlamp"}},
+        return [{"entity_id":"light.test","state":"off","attributes":{"friendly_name":"Test light"}},
                 {"entity_id":"sensor.private","state":"secret","attributes":{}}]
     async def catalog(self):
         return [],{}
@@ -23,7 +23,7 @@ class AccessTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.db=database(":memory:")
         self.ha=FakeHA()
-        self.headers={"X-Mijn-Huis":"1","X-Beheer":"test-admin"}
+        self.headers={"X-Resident-Access":"1","X-Admin-Passphrase":"test-admin"}
         self.public=TestClient(TestServer(routes(self.db,self.ha,"test-admin")))
         self.admin=TestClient(TestServer(routes(self.db,self.ha,"test-admin",True,"127.0.0.1")))
         for c in (self.public,self.admin):
@@ -46,7 +46,7 @@ class AccessTest(unittest.IsolatedAsyncioTestCase):
             return await admin("rule",entity="light.test",kind=kind,target=target,actions=actions)
         async def home():
             return await (await self.post(self.public,"home",{})).json()
-        invite=await admin("invite",user="Andy",group="Bewoners")
+        invite=await admin("invite",user="Andy",group="Residents")
         creds=dict(user="Andy",device="S24",password="test phrase only 123456")
         await self.post(self.public,"login",dict(**creds,invite="wrong"),401)
         r=await self.post(self.public,"login",dict(**creds,invite=invite["code"]))
@@ -57,19 +57,19 @@ class AccessTest(unittest.IsolatedAsyncioTestCase):
         await self.post(self.public,"approve",{"device":device},403)
         await admin("approve",device=device)
         self.assertEqual(await home(),[])
-        await rule("expose","*",["bekijken","aan","dimmen"])
+        await rule("expose","*",["view","on","dim"])
         self.assertEqual(await home(),[])
-        await rule("group","Bewoners",["bekijken","aan","dimmen","uit"])
-        self.assertEqual((await home())[0]["actions"],["aan","bekijken","dimmen"])
-        await rule("device",device,["bekijken","uit"])
+        await rule("group","Residents",["view","on","dim","off"])
+        self.assertEqual((await home())[0]["actions"],["dim","on","view"])
+        await rule("device",device,["view","off"])
         self.assertEqual([x["entity"] for x in await home()],["light.test"])
-        for action in ("aan","uit","dimmen"):
+        for action in ("on","off","dim"):
             await self.post(self.public,"act",dict(entity="light.test",action=action,value=42),403)
         await rule("device",device,[])
         self.assertEqual(await home(),[])
         await rule("device",device,None)
-        await self.post(self.public,"act",dict(entity="light.test",action="dimmen",value=101),400)
-        await self.post(self.public,"act",dict(entity="light.test",action="dimmen",value=42))
+        await self.post(self.public,"act",dict(entity="light.test",action="dim",value=101),400)
+        await self.post(self.public,"act",dict(entity="light.test",action="dim",value=42))
         self.assertEqual(self.ha.calls,[("light","turn_on",{"entity_id":"light.test","brightness_pct":42})])
         await rule("expose","*",[])
         self.assertEqual(await home(),[])
@@ -78,10 +78,36 @@ class AccessTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_management_boundary(self):
         await self.post(self.public,"config",{},401)
-        r=await self.admin.post("/api/config",json={},headers={"X-Mijn-Huis":"1"})
+        r=await self.admin.post("/api/config",json={},headers={"X-Resident-Access":"1"})
         self.assertEqual(r.status,403)
         r=await self.public.post("/api/login",json={})
         self.assertEqual(r.status,403)
+
+
+class UpgradeTest(unittest.TestCase):
+    def test_existing_rules_and_group_identities(self):
+        import tempfile
+        from server import permissions
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "old.sqlite"
+            db = database(path)
+            with db:
+                db.execute("PRAGMA user_version=0")
+                db.execute("INSERT INTO groups VALUES ('Bewoners')")
+                db.execute("INSERT INTO pages VALUES ('light.test','Lichten')")
+                for kind, target, actions in [
+                    ('expose', '*', '["bekijken","aan"]'),
+                    ('group', 'Bewoners', '["bekijken","aan"]'),
+                    ('device', 'phone', '["bekijken"]'),
+                ]:
+                    db.execute("INSERT INTO rules VALUES ('light.test',?,?,?)", (kind,target,actions))
+            db.close()
+            for _ in range(2):
+                db = database(path)
+                self.assertEqual(permissions(db,'light.test','Bewoners','phone'), {'view'})
+                self.assertEqual(permissions(db,'light.test','Residents','phone'), set())
+                self.assertEqual(db.execute("SELECT page FROM pages").fetchone()[0], 'Lights')
+                db.close()
 
 if __name__=="__main__":
     unittest.main()
