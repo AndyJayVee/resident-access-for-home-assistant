@@ -8,7 +8,7 @@
 
 ## Install the host app
 
-1. Open the Home Assistant app store, add this repository if your installation has access, refresh the list and install **Resident Access**. For a private checkout, you can instead copy the contents of the repository’s `host/` folder to `/addons/mijn_huis/` on HAOS and refresh the local apps list.
+1. Open the Home Assistant app store, add this repository if your installation has access, refresh the list and install **Resident Access**. For a private checkout, you can instead copy the contents of the repository’s `host/` folder to `/addons/resident_access/` on HAOS and refresh the local apps list.
 2. In **Configuration**, set **Admin passphrase** to a unique passphrase of at least 16 characters. Start the app and select **Open web UI**. Enter the admin passphrase.
 3. Point your HTTPS proxy at the resident service on container port **8100**. Host port mapping is disabled by default. If a separate proxy machine requires a mapped port, restrict network access to that proxy. Keep the management port **8099** behind HA Ingress.
 4. To check routing, open the resident HTTPS address on the phone. You should see **Welcome home** and **Sign in**. Open the app through HA to see **Access settings**.
@@ -43,11 +43,15 @@ Each additional device requires approval. An approved session lasts up to 30 day
 
 For a custom service, share a fixed, parameterless Home Assistant script. A shared script, group light or automation can affect several devices. Review its effects before granting access and after changing it in Home Assistant.
 
+## Existing installations before 0.3.0
+
+The app ID changed to `resident_access` in 0.3.0. Home Assistant treats it as a separate app. Installing it does not automatically transfer resident accounts, device approvals or permissions. Back up the existing app before switching. Keep the existing installation available until you have configured the new one and verified access on a resident phone. Run only one instance on the resident port at a time.
+
 ## Data and upgrades
 
 Accounts, approvals and permissions are stored in SQLite under `/data`. Include the app’s data and configuration in a protected HA backup. The phone receives a revocable browser session in a Secure, HttpOnly cookie. The Supervisor credential stays on the host.
 
-Version 0.2 translates built-in dashboard names and stored action identifiers on startup. Existing group names, memberships and device limits are preserved, including custom names. The original app slug, configuration key, session cookie and database filename are kept for upgrades. Names supplied by your Home Assistant installation appear as configured.
+Version 0.2 translates built-in dashboard names and stored action identifiers on startup. Existing group names, memberships and device limits are preserved, including custom names. The configuration key, session cookie and database filename are retained for compatibility. Names supplied by your Home Assistant installation appear as configured.
 
 ## Development and verification
 
