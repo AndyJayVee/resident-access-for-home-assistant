@@ -37,7 +37,7 @@ ha store reload
 if ! ha apps info local_resident_access >/dev/null 2>&1; then
     ha apps install local_resident_access
 fi
-echo 'Installed. In Settings > Apps > Resident Access, set Admin passphrase, save and select Start.'
+echo 'Installed. In Settings > Apps > Resident Access, select Start, then Open web UI.'
 """
 # Replace complete placeholders so archive contents cannot be interpreted as shell.
 encoded = base64.encodebytes(payload).decode("ascii").rstrip()
