@@ -35,7 +35,7 @@ function layers(){
  }
 }
 async function load(){
- config=await api('config');$('manage').hidden=false;$('unlock').hidden=true;
+ config=await api('config');$('firstSteps').open=!config.users.length;$('manage').hidden=false;$('unlock').hidden=true;
  options($('haDevice'),[['','Entities without a device'],...Object.entries(config.haDevices).sort((a,b)=>a[1].localeCompare(b[1]))]);entities();
  options($('group'),config.groups.map(g=>[g,g]));$('members').replaceChildren();$('devices').replaceChildren();
  for(const u of config.users){const row=el('article'),sel=el('select');sel.setAttribute('aria-label','Group for '+u.name);options(sel,config.groups.map(g=>[g,g]));sel.value=u.grp;
@@ -48,3 +48,10 @@ $('haDevice').onchange=entities;$('entity').onchange=layers;$('refresh').onclick
 $('unlock').onsubmit=run(async()=>{key=$('key').value;await load();$('key').value='';$('status').textContent='';});
 $('groupForm').onsubmit=run(async()=>{await api('group',{name:$('groupName').value});$('groupName').value='';await load();});
 $('inviteForm').onsubmit=run(async()=>{const r=await api('invite',{user:$('user').value,group:$('group').value});$('code').textContent='Share this single-use code privately. It expires in 24 hours: '+r.code;await load();});
+
+run(async()=>{
+  const mode=await api('access-mode');
+  if(mode.passphrase){$('unlock').hidden=false;return;}
+  try {await load();}
+  catch(err){$('status').textContent='Open this page as a Home Assistant administrator. If your Supervisor cannot verify your account, set an admin passphrase in the app configuration and restart. '+err.message;}
+})();

@@ -12,15 +12,9 @@ On Android, you can add the dashboard to your home screen from the Chrome menu.
 
 ## If you manage the home
 
-**Install on your own Home Assistant OS:** download [the standalone installer for 0.3.0](installers/0.3.0/install-resident-access.sh) using **Download raw file**. Place it in your Home Assistant configuration folder. In the Home Assistant Terminal, run:
+**Already added the repository?** In the Home Assistant app store select **Resident Access → Install → Start → Open web UI**. Sign in to Home Assistant as an administrator. The setup guide inside the app walks you through sharing your first control and approving a phone. An existing admin passphrase is still required if one was configured.
 
-```sh
-sh /config/install-resident-access.sh
-```
-
-It copies the bundled app, refreshes the store and installs Resident Access. The terminal needs write access to `/addons` and the Home Assistant CLI. Open **Settings → Apps → Resident Access**, set **Admin passphrase**, save and select **Start**. To connect residents’ phones, follow the [HTTPS setup instructions](host/DOCS.md#install-the-host-app).
-
-If your Supervisor already has read access to this Git repository, you can instead [add the repository in Home Assistant](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FAndyJayVee%2Fresident-access-for-home-assistant) and install from the store.
+[Add this repository to Home Assistant](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FAndyJayVee%2Fresident-access-for-home-assistant). Your Supervisor needs read access to the repository. If it cannot read a private repository, use the [local installation instructions](host/DOCS.md#install-the-host-app). The resident phone app needs its own [HTTPS address](host/DOCS.md#install-the-host-app).
 
 To share your first light:
 

@@ -9,7 +9,7 @@
 ## Install the host app
 
 1. Open the Home Assistant app store, add this repository if your installation has access, refresh the list and install **Resident Access**. For a private checkout, you can instead copy the contents of the repository’s `host/` folder to `/addons/resident_access/` on HAOS and refresh the local apps list.
-2. In **Configuration**, set **Admin passphrase** to a unique passphrase of at least 16 characters. Start the app and select **Open web UI**. Enter the admin passphrase.
+2. Select **Start → Open web UI** while signed into Home Assistant as an administrator. Follow **Set up Resident Access**. If an admin passphrase is already configured, enter it as before. On older Supervisors that cannot identify the administrator, set a passphrase of at least 16 characters under **Configuration**, restart and enter it in the web UI.
 3. Point your HTTPS proxy at the resident service on container port **8100**. Host port mapping is disabled by default. If a separate proxy machine requires a mapped port, restrict network access to that proxy. Keep the management port **8099** behind HA Ingress.
 4. To check routing, open the resident HTTPS address on the phone. You should see **Welcome home** and **Sign in**. Open the app through HA to see **Access settings**.
 

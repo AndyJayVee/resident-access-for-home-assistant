@@ -129,9 +129,17 @@ def routes(db, ha, admin_key, admin=False, ingress_peer="172.30.32.2"):
         check(isinstance(data, dict))
         if admin:
             supplied = req.headers.get("X-Admin-Passphrase", "")
-            if not admin_key or not hmac.compare_digest(supplied.encode(), admin_key.encode()):
-                throttle("admin", 10)
-                raise web.HTTPForbidden()
+            if op == "access-mode":
+                return web.json_response({"passphrase": bool(admin_key)})
+            if admin_key:
+                if not hmac.compare_digest(supplied.encode(), admin_key.encode()):
+                    throttle("admin", 10)
+                    raise web.HTTPForbidden()
+            else:
+                user_id = req.headers.get("X-Remote-User-Id", "")
+                check(re.fullmatch(r"[a-fA-F0-9]{32}", user_id), web.HTTPForbidden)
+                check(await ha.is_admin(user_id), web.HTTPForbidden)
+
             if op == "config":
                 states, devices = await ha.catalog()
                 return web.json_response({
@@ -256,6 +264,20 @@ class HomeAssistant:
         self.client,self.token=client,token
         self.base="http://supervisor/core/api"
 
+    async def is_admin(self, user_id):
+        # Only the trusted Supervisor ingress listener calls this method.
+        async with self.client.ws_connect(self.base+"/websocket") as ws:
+            await ws.receive_json(timeout=8)
+            await ws.send_json({"type":"auth", "access_token":self.token})
+            check((await ws.receive_json(timeout=8))["type"]=="auth_ok", web.HTTPBadGateway)
+            await ws.send_json({"id":1, "type":"config/auth/list"})
+            reply=await ws.receive_json(timeout=8)
+            check(reply.get("success"), web.HTTPForbidden)
+            return any(user.get("id")==user_id and user.get("is_active")
+                       and not user.get("system_generated")
+                       and (user.get("is_owner") or "system-admin" in user.get("group_ids", []))
+                       for user in reply["result"])
+
     async def states(self):
         async with self.client.get(self.base+"/states") as res:
             res.raise_for_status()
@@ -285,7 +307,7 @@ class HomeAssistant:
 
 async def main():
     key=json.loads(Path("/data/options.json").read_text())["beheerwachtzin"]
-    if len(key)<16:
+    if key and len(key)<16:
         raise SystemExit("Set an admin passphrase of at least 16 characters in Configuration.")
     token=os.environ["SUPERVISOR_TOKEN"]
     db=database("/data/mijnhuis.sqlite")

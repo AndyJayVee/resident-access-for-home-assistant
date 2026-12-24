@@ -1,6 +1,6 @@
 configuration:
   beheerwachtzin:
     name: Admin passphrase
-    description: Use at least 16 characters. Administrators enter this passphrase when they open access settings.
+    description: Optional. Leave empty to use your Home Assistant administrator login. To use a separate admin passphrase, enter at least 16 characters.
 network:
   8100/tcp: Resident web app (behind your HTTPS reverse proxy)

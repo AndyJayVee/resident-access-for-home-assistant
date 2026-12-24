@@ -13,6 +13,8 @@ class FakeHA:
     async def states(self):
         return [{"entity_id":"light.test","state":"off","attributes":{"friendly_name":"Test light"}},
                 {"entity_id":"sensor.private","state":"secret","attributes":{}}]
+    async def is_admin(self, user_id):
+        return user_id == "a"*32
     async def catalog(self):
         return [],{}
     async def call(self,domain,service,data):
@@ -75,6 +77,17 @@ class AccessTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await home(),[])
         await admin("revoke",device=device)
         await self.post(self.public,"home",{},401)
+
+    async def test_ingress_admin_without_configured_password(self):
+        client=TestClient(TestServer(routes(self.db,self.ha,"",True,"127.0.0.1")))
+        await client.start_server()
+        try:
+            for user,expected in [("",403),("b"*32,403),("a"*32,200)]:
+                self.headers["X-Remote-User-Id"]=user
+                await self.post(client,"config",{},expected)
+            await self.post(self.public,"config",{},401)
+        finally:
+            await client.close()
 
     async def test_management_boundary(self):
         await self.post(self.public,"config",{},401)
