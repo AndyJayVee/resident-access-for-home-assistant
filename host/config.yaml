@@ -1,6 +1,6 @@
 name: Resident Access
 slug: mijn_huis
-description: Manage resident access to selected Home Assistant controls
+description: Choose what each resident can see and control from their phone
 version: 0.2.0
 arch: [amd64, aarch64]
 startup: application
