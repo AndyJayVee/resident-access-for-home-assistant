@@ -110,7 +110,7 @@ $('closePreview').onclick=()=>{closePreview();$('openPreview').focus();};
 $('importGroup').onchange=()=>{closePreview();showImportReport();};
 let studioRows=[];
 function draft(){
-  return {title:$('designTitle').value.trim(),start:$('designStart').value,layout:$('designLayout').value,theme:$('designTheme').value};
+  return {title:$('designTitle').value.trim(),start:$('designStart').value,layout:$('designLayout').value,theme:$('designTheme').value,density:$('designDensity').value,photo:$('designPhoto').value,shade:$('designShade').value};
 }
 function paintStudio(){
   const frame=$('previewBody').querySelector('iframe');
@@ -129,6 +129,9 @@ async function openStudio(){
   $('designStart').value=rows.some(r=>r.page===design.start)?design.start:'';
   $('designLayout').value=design.layout;
   $('designTheme').value=design.theme;
+  $('designDensity').value=design.density||'compact';
+  $('designPhoto').value=design.photo||(platform==='kobo'?'off':'on');
+  $('designShade').value=design.shade||'deep';
   $('designStatus').textContent='';
   const frame=el('iframe');
   frame.title='Interactive dashboard for '+group;

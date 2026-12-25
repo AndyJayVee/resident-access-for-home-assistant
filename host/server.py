@@ -87,6 +87,8 @@ def dashboard_rows(db, states, group, device=None):
             result.append({"page":pages.get(entity,{"light":"Lights","climate":"Heating","media_player":"Media"}.get(entity.split(".")[0],"Other")),"entity":entity,"name":state["attributes"].get("friendly_name",entity),
                            "state":state["state"] if "view" in actions else None,"actions":sorted(actions)})
             attrs = state["attributes"]
+            if "view" in actions and isinstance(attrs.get("unit_of_measurement"), str):
+                result[-1]["unit"] = attrs["unit_of_measurement"]
             if "view" in actions and "dim" in actions and type(attrs.get("brightness")) is int:
                 result[-1]["brightness"] = round(attrs["brightness"] * 100 / 255)
             if "view" in actions and "temperature" in actions and type(attrs.get("color_temp_kelvin")) is int:
@@ -107,7 +109,7 @@ PLATFORMS = ("android", "ios", "kobo", "desktop")
 def read_design(db, group, platform):
     check(platform in PLATFORMS)
     row = db.execute("SELECT design FROM designs WHERE grp=? AND platform=?", (group, platform)).fetchone()
-    return json.loads(row[0]) if row else {"title": "My home", "start": "", "layout": "grid" if platform in ("kobo","desktop") else "list", "theme": "paper" if platform == "kobo" else "sage"}
+    return json.loads(row[0]) if row else {"title": "My home", "start": "", "layout": "grid", "theme": "paper" if platform == "kobo" else "sage"}
 
 
 def database(path):
@@ -182,6 +184,11 @@ def routes(db, ha, admin_key, admin=False, ingress_peer="172.30.32.2"):
         app.router.add_get("/preview-client.js", preview_client)
         app.router.add_get("/preview-style.css", preview_style)
 
+        async def preview_photo(req):
+            return web.FileResponse(ROOT / "web" / req.match_info["photo"])
+
+        app.router.add_get(r"/{photo:interior\.jpg|courtyard\.jpg}", preview_photo)
+
     def throttle(bucket, limit):
         with db:
             db.execute("DELETE FROM attempts WHERE until_ts<=?", (now(),))
@@ -216,6 +223,10 @@ def routes(db, ha, admin_key, admin=False, ingress_peer="172.30.32.2"):
                     check(isinstance(start, str) and len(start) <= 256)
                     check(draft["layout"] in ("list", "grid") and draft["theme"] in ("sage","slate","paper"))
                     design = {"title": label(draft["title"]), "start": start, "layout": draft["layout"], "theme": draft["theme"]}
+                    for key, choices in {"photo": ("on", "interior", "courtyard", "off"), "shade": ("soft", "deep"), "density": ("compact", "roomy")}.items():
+                        if key in draft:
+                            check(draft[key] in choices)
+                            design[key] = draft[key]
                     with db:
                         db.execute("INSERT OR REPLACE INTO designs VALUES(?,?,?)", (group, platform, json.dumps(design)))
                 return web.json_response(read_design(db, group, platform))

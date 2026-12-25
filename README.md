@@ -21,7 +21,7 @@ On Android, you can add the dashboard to your home screen from the Chrome menu.
 
 For resident phone access, configure the [resident HTTPS address](host/DOCS.md#install-the-host-app).
 
-To design the resident web app, choose a group under **Permissions → Design dashboard**. Select Android, iPhone / iPad, Kobo or Desktop. Edit the home title, start screen, card layout and colors. Use the dashboard below the editor to simulate the shared controls. Choose **Save design for devices** when ready. Each group and platform has its own saved design.
+To design the resident web app, choose a group under **Permissions → Design dashboard**. Select Android, iPhone / iPad, Kobo or Desktop. Edit the home title, initial dashboard filter, card layout, spacing, palette and photograph shading. The resident app groups all writable entities under **Controls** and read-only entities under **Readings**. Tap the power icon for direct switching, or the tile name for brightness, color and additional actions. Use the settings icon for this device’s display preferences. Use the dashboard below the editor to simulate the shared controls. Choose **Save design for devices** when ready. Each group and platform has its own saved design.
 
 Approved devices open the usual resident HTTPS address. The web app detects the platform and loads that group's saved design. The **Device layout** menu overrides detection. To open a specific layout directly, append `?platform=android`, `?platform=ios`, `?platform=kobo` or `?platform=desktop` to the resident address. The Kobo layout is intended for a landscape browser and requires testing on the target firmware.
 
