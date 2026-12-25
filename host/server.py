@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import secrets
@@ -18,11 +19,12 @@ ROOT = Path(__file__).parent
 ACTIONS = {
     "light": ["view", "on", "off", "dim", "color", "temperature"],
     "switch": ["view", "on", "off"],
+    "climate": ["view", "setpoint"],
     "cover": ["view", "open", "close", "stop", "position"],
     "automation": ["view", "run", "enable", "disable"],
     "script": ["view", "run"],
 }
-SERVICES = {"open":"open_cover", "close":"close_cover", "stop":"stop_cover", "position":"set_cover_position", "on": "turn_on", "off": "turn_off", "enable": "turn_on",
+SERVICES = {"setpoint":"set_temperature", "open":"open_cover", "close":"close_cover", "stop":"stop_cover", "position":"set_cover_position", "on": "turn_on", "off": "turn_off", "enable": "turn_on",
             "disable": "turn_off", "color": "turn_on", "temperature": "turn_on", "dim": "turn_on", "run": "turn_on"}
 PAGES = ("Lights","Heating","Ventilation","EV charging","Energy","Batteries","Measurements","Media","Danfoss","Other")
 ENTITY = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
@@ -33,8 +35,28 @@ now = lambda: int(time.time())
 COLOR_MODES = {"hs", "xy", "rgb", "rgbw", "rgbww"}
 
 
+def finite_number(value):
+    return type(value) in (float, int) and -1e10 < value < 1e10
+
+
+def heating_limits(state):
+    attrs = state["attributes"]
+    features = attrs.get("supported_features", 0)
+    if type(features) is not int or not features & 1 or state["state"] in ("unknown", "unavailable", "heat_cool"):
+        return None
+    low, high = attrs.get("min_temp"), attrs.get("max_temp")
+    step = attrs.get("target_temp_step") or 0.5
+    if not all(finite_number(v) for v in (low, high, step, attrs.get("temperature"))):
+        return None
+    if low >= high or step < 0.001 or step > high - low:
+        return None
+    return low, high, step
+
+
 def supported_actions(state):
     domain = state["entity_id"].partition(".")[0]
+    if domain == "climate":
+        return ["view","setpoint"] if heating_limits(state) else ["view"]
     if domain == "cover":
         features = state["attributes"].get("supported_features", 0)
         if type(features) is not int:
@@ -133,6 +155,15 @@ def dashboard_rows(db, states, group, device=None):
             if state.get("room"):
                 result[-1]["room"] = state["room"]
             attrs = state["attributes"]
+            if entity.startswith("climate.") and "view" in actions:
+                for key, name in (("current_temperature","measured"), ("temperature","target")):
+                    if finite_number(attrs.get(key)):
+                        result[-1][name] = attrs[key]
+                if "setpoint" in actions:
+                    low, high, step = heating_limits(state)
+                    ratio = 0.5 / step
+                    increment = 0.5 if math.isclose(ratio, round(ratio), abs_tol=1e-8) else step
+                    result[-1].update(minTemp=low, maxTemp=high, nativeStep=step, increment=increment)
             if "view" in actions and isinstance(attrs.get("device_class"), str):
                 result[-1]["deviceClass"] = attrs["device_class"]
             if "view" in actions and entity.startswith("cover.") and type(attrs.get("current_position")) is int:
@@ -435,7 +466,7 @@ def routes(db, ha, admin_key, admin=False, ingress_peer="172.30.32.2"):
             payload={"entity_id":entity}
             domain=entity.split(".")[0]
             service=SERVICES[action]
-            if action in ("dim", "color", "temperature", "open", "close", "stop", "position"):
+            if action in ("dim", "color", "temperature", "open", "close", "stop", "position", "setpoint"):
                 state = next((s for s in await ha.states() if s["entity_id"] == entity), None)
                 row = db.execute("SELECT d.id,u.grp FROM devices d JOIN users u ON u.name=d.user WHERE d.token=? AND d.approved=1 AND d.expires>?", (token,now())).fetchone()
                 check(row and action in allowed(entity), web.HTTPForbidden)
@@ -449,6 +480,13 @@ def routes(db, ha, admin_key, admin=False, ingress_peer="172.30.32.2"):
                 attrs = state["attributes"]
                 check(type(value) is int and attrs["min_color_temp_kelvin"] <= value <= attrs["max_color_temp_kelvin"])
                 payload["color_temp_kelvin"] = value
+            if action == "setpoint":
+                value = data["value"]
+                low, high, step = heating_limits(state)
+                check(finite_number(value) and low <= value <= high)
+                slots = (value - low) / step
+                check(abs(slots - round(slots)) < 1e-6)
+                payload["temperature"] = value
             if action == "position":
                 value = data["value"]
                 check(type(value) is int and 0 <= value <= 100)

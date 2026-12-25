@@ -148,7 +148,7 @@ async function command(r,action,value){
       pendingAdjustments.clear();
       pendingAdjustments.set(r.entity+' stop',[r.entity,action,value]);
       for(const [key,item] of pending)if(key!==r.entity+' stop')pendingAdjustments.set(key,item);
-    }else if(['dim','color','temperature','position'].includes(action))pendingAdjustments.set(r.entity+' '+action,[r.entity,action,value]);
+    }else if(['dim','color','temperature','position','setpoint'].includes(action))pendingAdjustments.set(r.entity+' '+action,[r.entity,action,value]);
     return;
   }
   busy=true;
@@ -157,7 +157,8 @@ async function command(r,action,value){
       if(action==='dim')r.brightness=value;
       if(action==='color')r.color=value;
       if(action==='temperature')r.kelvin=value;
-      if(r.entity.startsWith('cover.')){
+      if(action==='setpoint')r.target=value;
+      else if(r.entity.startsWith('cover.')){
         if(action==='open')r.position=100;
         if(action==='close')r.position=0;
         if(action==='position')r.position=value;
@@ -168,7 +169,7 @@ async function command(r,action,value){
     }else{
       await api('act',{entity:r.entity,action,value});await refresh();
     }
-  }catch(e){$('status').textContent=message(e);}
+  }catch(e){$('status').textContent=message(e);if(action==='setpoint'&&!preview)await refresh(false);}
   finally{
     busy=false;
     for(const [key,[entity,nextAction,nextValue]] of pendingAdjustments){
@@ -275,7 +276,42 @@ function coverRow(r){
   }
   return card;
 }
+function thermostatRow(r){
+  const card=el('article','heat-row'),mark=el('span','heat-symbol'),name=el('div','lamp-name');
+  mark.append(icon('temp'));name.append(el('strong','',r.name));
+  if(r.measured!=null && prefs().states==='on')name.append(el('small','','Room · '+r.measured+'°'));
+  card.append(mark,name);
+  if(r.target==null){
+    if(r.state!=null)card.append(el('small','',r.state));
+    return card;
+  }
+  const stepper=el('div','setpoint'),output=el('output');
+  const controls=r.actions.includes('setpoint') && Number.isFinite(r.increment);
+  let target=r.target;
+  const format=value=>value.toLocaleString(undefined,{minimumFractionDigits:1,maximumFractionDigits:3})+'°';
+  output.textContent=format(target);
+  output.setAttribute('aria-label','Target temperature · '+r.name);
+  if(controls){
+    const next=direction=>{
+      const slot=(target-r.minTemp)/r.nativeStep;
+      const stride=Math.round(r.increment/r.nativeStep);
+      const n=direction>0?Math.floor(slot+1e-7)+stride:Math.ceil(slot-1e-7)-stride;
+      const last=Math.floor((r.maxTemp-r.minTemp)/r.nativeStep+1e-7);
+      return Number((r.minTemp+Math.max(0,Math.min(last,n))*r.nativeStep).toFixed(3));
+    };
+    const update=direction=>{
+      target=next(direction);output.textContent=format(target);
+      sync();command(r,'setpoint',target);
+    };
+    const minus=button('−',()=>update(-1)),plus=button('+',()=>update(1));
+    minus.setAttribute('aria-label','Lower target · '+r.name);plus.setAttribute('aria-label','Raise target · '+r.name);
+    const sync=()=>{minus.disabled=next(-1)>=target;plus.disabled=next(1)<=target;};
+    sync();stepper.append(minus,output,plus);
+  }else stepper.append(output);
+  card.append(stepper);return card;
+}
 function tile(r){
+  if(r.entity.startsWith('climate.'))return thermostatRow(r);
   if(kind(r)==='light')return lampRow(r);
   if(kind(r)==='cover')return coverRow(r);
   const card=el('article','tile'),row=el('div','tile-row'),badge=el('span','device-icon');

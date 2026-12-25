@@ -43,6 +43,36 @@ class AccessTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status,expected,await response.text())
         return response
 
+    async def test_inline_thermostat_steps_and_access(self):
+        from server import digest, now
+        attrs={"supported_features":1,"temperature":20.5,"current_temperature":19.2,
+               "min_temp":5,"max_temp":30,"target_temp_step":0.1}
+        entity="climate.bathroom"
+        async def states():
+            return [{"entity_id":entity,"state":"heat","attributes":attrs}]
+        self.ha.states=states
+        for kind,target in [("expose","*"),("group","Residents")]:
+            await self.post(self.admin,"rule",dict(entity=entity,kind=kind,target=target,actions=["view","setpoint"]))
+        self.db.execute("INSERT INTO users(name,grp) VALUES('Andy','Residents')")
+        self.db.execute("INSERT INTO devices VALUES(?,?,?,?,?,?)",("phone","Phone","Andy",digest("session"),1,now()+1000))
+        self.headers["Cookie"]=COOKIE+"=session"
+        async def thermostat():
+            rows=await (await self.post(self.public,"home",{})).json()
+            return rows[0]
+        row=await thermostat()
+        self.assertEqual((row["target"],row["measured"],row["increment"]),(20.5,19.2,0.5))
+        await self.post(self.public,"act",dict(entity=entity,action="setpoint",value=21))
+        self.assertEqual(self.ha.calls, [("climate","set_temperature",{"entity_id":entity,"temperature":21})])
+        attrs["target_temp_step"]=1
+        self.assertEqual((await thermostat())["increment"],1)
+        for invalid in [True,21.5,31]:
+            await self.post(self.public,"act",dict(entity=entity,action="setpoint",value=invalid),400)
+        attrs["supported_features"]=2
+        self.assertNotIn("setpoint",(await thermostat())["actions"])
+        attrs["supported_features"]=1
+        await self.post(self.admin,"rule",dict(entity=entity,kind="device",target="phone",actions=["view"]))
+        await self.post(self.public,"act",dict(entity=entity,action="setpoint",value=20),403)
+
     async def test_curtain_controls_respect_capabilities_position_and_grants(self):
         from server import digest, now
         async def states():

@@ -156,3 +156,8 @@ nav button{flex:1;justify-content:center;color:#dddccf;min-height:40px}nav butto
 .member-list{margin-left:17px;border-left:2px solid #aebd8b63}
 .member-list .lamp-row{padding-left:6px}.member-list .lamp-name strong{font-size:.87rem}
 [data-density=roomy] .lamp-row{min-height:54px;padding-block:8px}
+.heat-row{display:flex;align-items:center;gap:8px;min-height:43px;padding:4px 9px}
+.heat-symbol{width:30px;display:grid;place-items:center;color:var(--gold);flex:none}
+.heat-row .lamp-name{flex:1;min-width:0}.setpoint{display:flex;align-items:center;gap:4px;flex:none}
+.setpoint button{width:32px;min-height:34px;padding:0;border:1px solid var(--rim);background:#ffffff12;color:inherit;font-size:1.13rem}
+.setpoint output{min-width:44px;text-align:center;font-variant-numeric:tabular-nums;font-weight:600}
