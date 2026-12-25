@@ -11,7 +11,7 @@ class FakeHA:
     def __init__(self):
         self.calls=[]
     async def states(self):
-        return [{"entity_id":"light.test","state":"off","attributes":{"friendly_name":"Test light"}},
+        return [{"entity_id":"light.test","state":"off","attributes":{"friendly_name":"Test light","supported_color_modes":["rgb","color_temp"],"min_color_temp_kelvin":2200,"max_color_temp_kelvin":6000}},
                 {"entity_id":"sensor.private","state":"secret","attributes":{}}]
     async def is_admin(self, user_id):
         return user_id == "a"*32
@@ -86,6 +86,15 @@ class AccessTest(unittest.IsolatedAsyncioTestCase):
         await self.post(self.public,"act",dict(entity="light.test",action="dim",value=101),400)
         await self.post(self.public,"act",dict(entity="light.test",action="dim",value=42))
         self.assertEqual(self.ha.calls,[("light","turn_on",{"entity_id":"light.test","brightness_pct":42})])
+        await self.post(self.public,"act",dict(entity="light.test",action="color",value="#aa8811"),403)
+        for kind, target in [("expose","*"), ("group","Residents")]:
+            await rule(kind,target,["view","color","temperature"])
+        await self.post(self.public,"act",dict(entity="light.test",action="color",value="#aa8811"))
+        self.assertEqual(self.ha.calls[-1][2]["rgb_color"], [170,136,17])
+        await self.post(self.public,"act",dict(entity="light.test",action="color",value="orange"),400)
+        await self.post(self.public,"act",dict(entity="light.test",action="temperature",value=2700))
+        self.assertEqual(self.ha.calls[-1][2]["color_temp_kelvin"], 2700)
+        await self.post(self.public,"act",dict(entity="light.test",action="temperature",value=8000),400)
         await rule("expose","*",[])
         self.assertEqual(await home(),[])
         await admin("revoke",device=device)

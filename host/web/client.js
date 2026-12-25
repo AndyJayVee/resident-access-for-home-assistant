@@ -31,11 +31,25 @@ function draw(rows) {
     if(r.state!==null) {const s=document.createElement('small'); s.textContent='State · '+r.state; card.append(s,document.createElement('br'));}
     for(const action of r.actions.filter(a=>a!=='view')) {
       const field=document.createElement('input');
-      if(action==='dim'){ field.type='number'; field.min=0;field.max=100; field.placeholder='Brightness (0–100%)'; field.setAttribute('aria-label',field.placeholder+' for '+r.name);card.append(field);}
-      const control=button(action.charAt(0).toUpperCase()+action.slice(1),async event=>{
-        if(action==='dim' && (!field.value || !field.checkValidity())) {field.reportValidity();return;}
+      const label = {color:'Choose color', temperature:'White temperature', dim:'Brightness'}[action];
+      if(label){
+        const caption=document.createElement('label');
+        caption.textContent=label;
+        if(action==='color'){
+          field.type='color';
+          field.value=r.color || '#ffffff';
+        }else{
+          field.type='number'; field.required=true;
+          field.min=action==='dim'?0:r.minKelvin;
+          field.max=action==='dim'?100:r.maxKelvin;
+          field.placeholder=field.min+'–'+field.max+(action==='dim'?' %':' K');
+        }
+        caption.append(field);card.append(caption);
+      }
+      const control=button(label?'Apply '+label.toLowerCase().replace('choose ',''):action.charAt(0).toUpperCase()+action.slice(1),async event=>{
+        if(label && !field.reportValidity())return;
         event.target.disabled=true;
-        try {await api('act',{entity:r.entity,action,value:field.valueAsNumber}); await refresh();}
+        try {await api('act',{entity:r.entity,action,value:action==='color'?field.value:field.valueAsNumber}); await refresh();}
         catch(e){$('status').textContent=message(e);await refresh(false);}
       });
       control.setAttribute('aria-label', control.textContent+' · '+r.name);

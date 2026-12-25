@@ -23,6 +23,8 @@ For resident phone access, configure the [resident HTTPS address](host/DOCS.md#i
 
 To share existing dashboards in one step, open **Access settings → Permissions**, select a group (Residents is preselected), and choose **Import dashboard controls**. This imports new, explicitly referenced entities from readable Home Assistant dashboards. Existing permissions take priority. Restricted views, generated dashboards without a card configuration, and unsupported controls may be skipped. This is a one-time import. Run it again for new entities, and remove old permissions manually.
 
+Standard light controls import brightness, a full color picker and adjustable white temperature when the lamp supports them. For previously shared lights, enable the new actions in Permissions for the light and its group.
+
 To share your first light manually:
 
 1. In **Access settings → Permissions**, choose the light. Under **Choose available actions**, select **view** and **dim**, choose the **Lights** dashboard and save.

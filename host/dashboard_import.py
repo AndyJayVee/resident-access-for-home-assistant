@@ -11,11 +11,18 @@ def collect(config, known, found):
         if isinstance(entity, str) and entity in known:
             found.setdefault(entity, {"view"}).update(actions)
 
+    def add_control(entity):
+        domain = entity.partition(".")[0]
+        if domain == "light" and entity in known:
+            add(entity, known[entity])
+        else:
+            add(entity, TOGGLE.get(domain, ()))
+
     def visit(card, row=False):
         nonlocal skipped
         if isinstance(card, str):
             if row:
-                add(card, TOGGLE.get(card.partition(".")[0], ()))
+                add_control(card)
             return
         if not isinstance(card, dict):
             return
@@ -25,11 +32,11 @@ def collect(config, known, found):
         entity = card.get("entity")
         domain = entity.partition(".")[0] if isinstance(entity, str) else ""
         add(entity)
-        if row and not card.get("type") and "tap_action" not in card:
-            add(entity, TOGGLE.get(domain, ()))
-        if card.get("type") == "light" and domain == "light" and not any(
+        if row and isinstance(entity, str) and not card.get("type") and not any(k in card for k in ("tap_action", "hold_action", "double_tap_action")):
+            add_control(entity)
+        if card.get("type") in ("light", "tile") and domain == "light" and not any(
                 k in card for k in ("tap_action", "hold_action", "double_tap_action")):
-            add(entity, ("on", "off", "dim"))
+            add_control(entity)
         for key in ("tap_action", "hold_action", "double_tap_action"):
             action = card.get(key)
             if not isinstance(action, dict) or "confirmation" in action:

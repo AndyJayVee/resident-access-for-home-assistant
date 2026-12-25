@@ -15,17 +15,37 @@ from dashboard_import import collect
 
 ROOT = Path(__file__).parent
 ACTIONS = {
-    "light": ["view", "on", "off", "dim"],
+    "light": ["view", "on", "off", "dim", "color", "temperature"],
     "switch": ["view", "on", "off"],
     "automation": ["view", "run", "enable", "disable"],
     "script": ["view", "run"],
 }
 SERVICES = {"on": "turn_on", "off": "turn_off", "enable": "turn_on",
-            "disable": "turn_off", "dim": "turn_on", "run": "turn_on"}
+            "disable": "turn_off", "color": "turn_on", "temperature": "turn_on", "dim": "turn_on", "run": "turn_on"}
 PAGES = ("Lights","Heating","Ventilation","EV charging","Energy","Batteries","Measurements","Media","Danfoss","Other")
 ENTITY = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
 COOKIE = "__Host-mijnhuis"
 now = lambda: int(time.time())
+
+
+COLOR_MODES = {"hs", "xy", "rgb", "rgbw", "rgbww"}
+
+
+def supported_actions(state):
+    domain = state["entity_id"].partition(".")[0]
+    if domain != "light":
+        return ACTIONS.get(domain, ["view"])
+    attrs = state["attributes"]
+    modes = set(attrs.get("supported_color_modes") or [])
+    actions = ["view", "on", "off"]
+    if modes & (COLOR_MODES | {"brightness", "white", "color_temp"}):
+        actions.append("dim")
+    if modes & COLOR_MODES:
+        actions.append("color")
+    low, high = attrs.get("min_color_temp_kelvin"), attrs.get("max_color_temp_kelvin")
+    if "color_temp" in modes and type(low) is int and type(high) is int and 0 < low < high:
+        actions.append("temperature")
+    return actions
 
 
 def check(ok, error=web.HTTPBadRequest):
@@ -251,10 +271,18 @@ def routes(db, ha, admin_key, admin=False, ingress_peer="172.30.32.2"):
             result=[]
             for state in states:
                 entity=state["entity_id"]
-                actions=allowed(entity)
+                actions=allowed(entity).intersection(supported_actions(state))
                 if actions:
                     result.append({"page":pages.get(entity,{"light":"Lights","climate":"Heating","media_player":"Media"}.get(entity.split(".")[0],"Other")),"entity":entity,"name":state["attributes"].get("friendly_name",entity),
                                    "state":state["state"] if "view" in actions else None,"actions":sorted(actions)})
+                    attrs = state["attributes"]
+                    if "temperature" in actions:
+                        result[-1]["minKelvin"] = attrs["min_color_temp_kelvin"]
+                        result[-1]["maxKelvin"] = attrs["max_color_temp_kelvin"]
+                    if "view" in actions and "color" in actions:
+                        rgb = attrs.get("rgb_color")
+                        if isinstance(rgb, (list, tuple)) and len(rgb) == 3 and all(type(v) is int and 0 <= v <= 255 for v in rgb):
+                            result[-1]["color"] = "#%02x%02x%02x" % tuple(rgb)
             return web.json_response(result)
         if op=="act":
             entity, action=data["entity"],data["action"]
@@ -262,6 +290,20 @@ def routes(db, ha, admin_key, admin=False, ingress_peer="172.30.32.2"):
             payload={"entity_id":entity}
             domain=entity.split(".")[0]
             service=SERVICES[action]
+            if action in ("dim", "color", "temperature"):
+                state = next((s for s in await ha.states() if s["entity_id"] == entity), None)
+                row = db.execute("SELECT d.id,u.grp FROM devices d JOIN users u ON u.name=d.user WHERE d.token=? AND d.approved=1 AND d.expires>?", (token,now())).fetchone()
+                check(row and action in allowed(entity), web.HTTPForbidden)
+                check(state and action in supported_actions(state))
+            if action == "color":
+                color = data["value"]
+                check(isinstance(color, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", color))
+                payload["rgb_color"] = [int(color[i:i+2], 16) for i in (1, 3, 5)]
+            if action == "temperature":
+                value = data["value"]
+                attrs = state["attributes"]
+                check(type(value) is int and attrs["min_color_temp_kelvin"] <= value <= attrs["max_color_temp_kelvin"])
+                payload["color_temp_kelvin"] = value
             if action=="dim":
                 value=data["value"]
                 check(type(value) is int and 0<=value<=100)
@@ -301,7 +343,7 @@ class HomeAssistant:
             return await res.json()
 
     async def dashboard_controls(self):
-        known = {state["entity_id"] for state in await self.states()}
+        known = {state["entity_id"]: supported_actions(state) for state in await self.states()}
         found, pages, skipped = {}, {}, 0
         async with self.client.ws_connect(self.base+"/websocket") as ws:
             await ws.receive_json(timeout=8)
@@ -348,7 +390,7 @@ class HomeAssistant:
             devices=await registry(2,"device_registry")
         mapping={e["entity_id"]:e.get("device_id") for e in entities}
         return [{"id":s["entity_id"],"name":s["attributes"].get("friendly_name",s["entity_id"]),
-                 "device":mapping.get(s["entity_id"]),"actions":ACTIONS.get(s["entity_id"].split(".")[0],["view"])}
+                 "device":mapping.get(s["entity_id"]),"actions":supported_actions(s)}
                 for s in states], {d["id"]:d.get("name_by_user") or d.get("name") or d["id"] for d in devices}
 
     async def call(self,domain,service,data):

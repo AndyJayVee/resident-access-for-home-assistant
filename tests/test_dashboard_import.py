@@ -4,9 +4,19 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "host"))
 from dashboard_import import collect
+from server import supported_actions
 
 
 class DashboardImportTest(unittest.TestCase):
+    def test_supported_light_modes(self):
+        for mode, extras in [("onoff", []), ("brightness", ["dim"]), ("rgbww", ["dim", "color"]),
+                             ("color_temp", ["dim", "temperature"])]:
+            attrs = {"supported_color_modes": [mode], "min_color_temp_kelvin": 2000, "max_color_temp_kelvin": 6000}
+            actions = supported_actions({"entity_id": "light.desk", "attributes": attrs})
+            found = {}
+            collect({"type": "light", "entity": "light.desk"}, {"light.desk": actions}, found)
+            self.assertEqual(found["light.desk"], {"view", "on", "off", *extras})
+
     def test_only_visible_entities_and_supported_controls(self):
         found = {}
         config = {"views": [
