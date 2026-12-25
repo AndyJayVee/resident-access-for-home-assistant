@@ -77,6 +77,26 @@ def permissions(db, entity, group, device):
     return allowed if limit is None else allowed & limit
 
 
+def dashboard_rows(db, states, group, device=None):
+    pages=dict(db.execute("SELECT entity,page FROM pages"))
+    result=[]
+    for state in states:
+        entity=state["entity_id"]
+        actions=permissions(db, entity, group, device).intersection(supported_actions(state))
+        if actions:
+            result.append({"page":pages.get(entity,{"light":"Lights","climate":"Heating","media_player":"Media"}.get(entity.split(".")[0],"Other")),"entity":entity,"name":state["attributes"].get("friendly_name",entity),
+                           "state":state["state"] if "view" in actions else None,"actions":sorted(actions)})
+            attrs = state["attributes"]
+            if "temperature" in actions:
+                result[-1]["minKelvin"] = attrs["min_color_temp_kelvin"]
+                result[-1]["maxKelvin"] = attrs["max_color_temp_kelvin"]
+            if "view" in actions and "color" in actions:
+                rgb = attrs.get("rgb_color")
+                if isinstance(rgb, (list, tuple)) and len(rgb) == 3 and all(type(v) is int and 0 <= v <= 255 for v in rgb):
+                    result[-1]["color"] = "#%02x%02x%02x" % tuple(rgb)
+    return result
+
+
 def database(path):
     db = sqlite3.connect(path)
     db.row_factory = sqlite3.Row
@@ -86,6 +106,7 @@ def database(path):
                                       invitation TEXT, expires INTEGER);
     CREATE TABLE IF NOT EXISTS devices(id TEXT PRIMARY KEY, name TEXT, user TEXT, token TEXT UNIQUE,
                                         approved INTEGER, expires INTEGER);
+    CREATE TABLE IF NOT EXISTS import_reports(grp TEXT PRIMARY KEY, report TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS pages(entity TEXT PRIMARY KEY, page TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS rules(entity TEXT, kind TEXT, target TEXT, actions TEXT,
                                       PRIMARY KEY(entity, kind, target));
@@ -137,6 +158,16 @@ def routes(db, ha, admin_key, admin=False, ingress_peer="172.30.32.2"):
             if path.name == "index.html":
                 app.router.add_get("/", static)
 
+    if admin:
+        async def preview_client(req):
+            return web.FileResponse(ROOT / "web" / "client.js")
+
+        async def preview_style(req):
+            return web.FileResponse(ROOT / "web" / "style.css")
+
+        app.router.add_get("/preview-client.js", preview_client)
+        app.router.add_get("/preview-style.css", preview_style)
+
     def throttle(bucket, limit):
         with db:
             db.execute("DELETE FROM attempts WHERE until_ts<=?", (now(),))
@@ -162,24 +193,36 @@ def routes(db, ha, admin_key, admin=False, ingress_peer="172.30.32.2"):
                 check(re.fullmatch(r"[a-fA-F0-9]{32}", user_id), web.HTTPForbidden)
                 check(await ha.is_admin(user_id), web.HTTPForbidden)
 
+            if op == "preview":
+                group = label(data["group"])
+                check(db.execute("SELECT 1 FROM groups WHERE name=?", (group,)).fetchone())
+                return web.json_response(dashboard_rows(db, await ha.states(), group))
+
             if op == "import-dashboards":
                 group = label(data["group"])
                 check(db.execute("SELECT 1 FROM groups WHERE name=?", (group,)).fetchone())
                 found, pages, skipped = await ha.dashboard_controls()
+                entries = []
                 added = 0
                 with db:
                     for entity, actions in found.items():
-                        if db.execute("SELECT 1 FROM rules WHERE entity=?", (entity,)).fetchone():
+                        existing = bool(db.execute("SELECT 1 FROM rules WHERE entity=?", (entity,)).fetchone())
+                        entries.append({"entity": entity, "page": pages[entity], "actions": sorted(actions),
+                                        "added": not existing})
+                        if existing:
                             continue
                         value = json.dumps(sorted(actions))
                         db.executemany("INSERT INTO rules VALUES(?,?,?,?)",
                                        [(entity, "expose", "*", value), (entity, "group", group, value)])
                         db.execute("INSERT OR IGNORE INTO pages VALUES(?,?)", (entity, pages[entity]))
                         added += 1
+                    db.execute("INSERT OR REPLACE INTO import_reports VALUES(?,?)",
+                               (group, json.dumps({"entries": entries, "time": now(), "skipped": skipped})))
                 return web.json_response({"added": added, "existing": len(found)-added, "skipped": skipped})
             if op == "config":
                 states, devices = await ha.catalog()
                 return web.json_response({
+                    "reports": {r[0]:json.loads(r[1]) for r in db.execute("SELECT grp,report FROM import_reports")},
                     "entities": states, "groups": [r[0] for r in db.execute("SELECT name FROM groups")],
                     "devices": [dict(r) for r in db.execute("SELECT id,name,user,approved FROM devices WHERE expires>?",(now(),))],
                     "users": [dict(r) for r in db.execute("SELECT name,grp FROM users")],
@@ -267,23 +310,7 @@ def routes(db, ha, admin_key, admin=False, ingress_peer="172.30.32.2"):
             states=await ha.states()
             row = db.execute("SELECT d.id,u.grp FROM devices d JOIN users u ON u.name=d.user WHERE d.token=? AND d.approved=1 AND d.expires>?", (token,now())).fetchone()
             check(row,web.HTTPUnauthorized)
-            pages=dict(db.execute("SELECT entity,page FROM pages"))
-            result=[]
-            for state in states:
-                entity=state["entity_id"]
-                actions=allowed(entity).intersection(supported_actions(state))
-                if actions:
-                    result.append({"page":pages.get(entity,{"light":"Lights","climate":"Heating","media_player":"Media"}.get(entity.split(".")[0],"Other")),"entity":entity,"name":state["attributes"].get("friendly_name",entity),
-                                   "state":state["state"] if "view" in actions else None,"actions":sorted(actions)})
-                    attrs = state["attributes"]
-                    if "temperature" in actions:
-                        result[-1]["minKelvin"] = attrs["min_color_temp_kelvin"]
-                        result[-1]["maxKelvin"] = attrs["max_color_temp_kelvin"]
-                    if "view" in actions and "color" in actions:
-                        rgb = attrs.get("rgb_color")
-                        if isinstance(rgb, (list, tuple)) and len(rgb) == 3 and all(type(v) is int and 0 <= v <= 255 for v in rgb):
-                            result[-1]["color"] = "#%02x%02x%02x" % tuple(rgb)
-            return web.json_response(result)
+            return web.json_response(dashboard_rows(db, states, row["grp"], row["id"]))
         if op=="act":
             entity, action=data["entity"],data["action"]
             check(ENTITY.fullmatch(entity) and action in SERVICES and action in allowed(entity),web.HTTPForbidden)

@@ -1,4 +1,6 @@
 const $ = id => document.getElementById(id);
+const preview=document.documentElement.hasAttribute('data-preview');
+let namedPage=false;
 let page = 'Home', active = false, inFlight = false;
 const tabs = ['Home', 'Lights', 'Climate', 'EV charging', 'More'];
 function button(text, fn) {
@@ -15,16 +17,16 @@ function message(e) {
 function draw(rows) {
   $('items').replaceChildren(); $('tabs').replaceChildren();
   for (const tab of tabs) {
-    const b = button(tab, () => { page=tab; draw(rows); }); b.setAttribute('aria-current',tab===page); $('tabs').append(b);
+    const b = button(tab, () => { namedPage=false; page=tab; draw(rows); }); b.setAttribute('aria-current',!namedPage && tab===page); $('tabs').append(b);
   }
-  $('title').textContent=page==='Home'?'My home':page;
-  if(page==='More'||page==='Home'){
+  $('title').textContent=!namedPage && page==='Home'?'My home':page;
+  if(!namedPage && (page==='More'||page==='Home')){
     const pages=[...new Set(rows.map(r=>r.page))].sort();
     if(!pages.length)$('items').textContent='No controls have been shared with you yet.';
-    for(const name of pages){const count=rows.filter(r=>r.page===name).length;$('items').append(button(name+(page==='Home'?' · '+count:''),()=>{page=name;draw(rows);}));}
+    for(const name of pages){const count=rows.filter(r=>r.page===name).length;$('items').append(button(name+(page==='Home'?' · '+count:''),()=>{namedPage=true;page=name;draw(rows);}));}
     return;
   }
-  const matches = rows.filter(r=>page==='Climate'?['Heating','Ventilation','Danfoss'].includes(r.page):r.page===page);
+  const matches = rows.filter(r=>!namedPage && page==='Climate'?['Heating','Ventilation','Danfoss'].includes(r.page):r.page===page);
   if (!matches.length) $('items').textContent='No controls are available on this dashboard yet.';
   for (const r of matches) {
     const card=document.createElement('article'), title=document.createElement('h2'); title.textContent=r.name; card.append(title);
@@ -47,11 +49,14 @@ function draw(rows) {
         caption.append(field);card.append(caption);
       }
       const control=button(label?'Apply '+label.toLowerCase().replace('choose ',''):action.charAt(0).toUpperCase()+action.slice(1),async event=>{
+        if(preview)return;
         if(label && !field.reportValidity())return;
         event.target.disabled=true;
         try {await api('act',{entity:r.entity,action,value:action==='color'?field.value:field.valueAsNumber}); await refresh();}
         catch(e){$('status').textContent=message(e);await refresh(false);}
       });
+      control.disabled=preview;
+      field.disabled=preview;
       control.setAttribute('aria-label', control.textContent+' · '+r.name);
       card.append(control);
     }
@@ -67,6 +72,9 @@ async function refresh(clear=true) {
     $('logout').hidden=e.code!==403;
   } finally {inFlight=false;}
 }
+if(preview){
+  window.showDashboardPreview=rows=>{page='Home';namedPage=false;draw(rows);};
+}else{
 $('login').onsubmit=async e=>{e.preventDefault();try{
   const result=await api('login',{user:$('user').value,password:$('password').value,invite:$('invite').value,device:$('device').value});
   $('password').value='';$('invite').value=''; $('login').hidden=true;
@@ -77,3 +85,4 @@ $('logout').onclick=async()=>{try{await api('logout');location.reload();}catch(e
 setInterval(()=>{if(active&&!document.hidden&&!document.querySelector('#items :focus, #tabs :focus'))refresh();},15000);
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 refresh();
+}

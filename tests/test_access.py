@@ -53,6 +53,21 @@ class AccessTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.db.execute("SELECT count(*) FROM rules WHERE entity='sensor.private'").fetchone()[0], 1)
         await self.post(self.public, "import-dashboards", {"group": "Residents"}, 401)
 
+    async def test_preview_and_saved_report(self):
+        async def dashboards():
+            return {"light.test": {"view", "dim"}}, {"light.test": "Living room"}, 1
+        self.ha.dashboard_controls = dashboards
+        await self.post(self.admin, "import-dashboards", {"group": "Residents"})
+        config = await (await self.post(self.admin, "config", {})).json()
+        entry, = config["reports"]["Residents"]["entries"]
+        self.assertEqual(entry, {"entity":"light.test","page":"Living room","actions":["dim","view"],"added":True})
+        rows = await (await self.post(self.admin, "preview", {"group":"Residents"})).json()
+        self.assertEqual([(r["name"], r["page"], r["actions"]) for r in rows],
+                         [("Test light", "Living room", ["dim", "view"])])
+        self.assertEqual(await (await self.post(self.admin, "preview", {"group":"Guests"})).json(), [])
+        await self.post(self.public, "preview", {"group":"Residents"}, 401)
+        self.assertEqual(self.ha.calls, [])
+
     async def test_complete_access_lifecycle(self):
         async def admin(op,**body):
             r=await self.post(self.admin,op,body)

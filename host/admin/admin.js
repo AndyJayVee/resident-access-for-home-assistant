@@ -41,6 +41,8 @@ async function load(){
  const previousGroup=importGroup.value;
  options(importGroup,config.groups.map(g=>[g,g]));
  if(!previousGroup && config.groups.includes('Residents'))importGroup.value='Residents';
+ showImportReport();
+ closePreview();
  options($('group'),config.groups.map(g=>[g,g]));$('members').replaceChildren();$('devices').replaceChildren();
  for(const u of config.users){const row=el('article'),sel=el('select');sel.setAttribute('aria-label','Group for '+u.name);options(sel,config.groups.map(g=>[g,g]));sel.value=u.grp;
  row.append(el('h2',u.name),sel,btn('Change group',async()=>{await api('membership',{user:u.name,group:sel.value});await load();}));row.append(btn('Remove resident',async()=>{if(confirm('Remove this resident and revoke access on all their devices?')){await api('remove-user',{user:u.name});await load();}}));$('members').append(row);}
@@ -68,6 +70,57 @@ $('dashboardImport').onclick=run(async()=>{
     const group=$('importGroup').value;
     const result=await api('import-dashboards',{group});
     await load();
+    $('importDetails').open=true;
     $('status').textContent='Shared '+result.added+' new entities with '+group+'. Already configured: '+result.existing+'. Restricted or unreadable dashboards, views or cards skipped: '+result.skipped+'.';
   } finally {button.disabled=false;}
+});
+
+function showImportReport(){
+  const report=config.reports[$('importGroup').value];
+  const box=$('importReport');
+  box.replaceChildren();
+  if(!report){
+    box.append(el('p','No import report saved for this group yet. Preview the current dashboard, or run the import again to record its results.'));
+    return;
+  }
+  box.append(el('p',new Date(report.time*1000).toLocaleString()+' · '+report.entries.length+' entities found · '+report.skipped+' restricted or unreadable items skipped.'));
+  const names=new Map(config.entities.map(e=>[e.id,e.name]));
+  const pages=new Map();
+  for(const entry of report.entries){
+    if(!pages.has(entry.page))pages.set(entry.page,[]);
+    pages.get(entry.page).push(entry);
+  }
+  for(const [page,entries] of pages){
+    box.append(el('h3',page));
+    const list=el('ul');
+    for(const entry of entries){
+      const outcome=entry.added?'Added: '+entry.actions.join(', '):'Already configured · permissions kept';
+      list.append(el('li',(names.get(entry.entity)||entry.entity)+' · '+entry.entity+' · '+outcome));
+    }
+    box.append(list);
+  }
+}
+let previewRequest=0;
+function closePreview(){
+  previewRequest++;
+  $('previewPanel').hidden=true;
+  $('previewBody').replaceChildren();
+}
+$('closePreview').onclick=()=>{closePreview();$('openPreview').focus();};
+$('importGroup').onchange=()=>{closePreview();showImportReport();};
+$('openPreview').onclick=run(async()=>{
+  closePreview();
+  const request=previewRequest, group=$('importGroup').value;
+  const rows=await api('preview',{group});
+  if(request!==previewRequest)return;
+  const frame=el('iframe');
+  frame.title='Resident dashboard for '+group;
+  frame.width='390';
+  frame.height='580';
+  frame.onload=()=>frame.contentWindow.showDashboardPreview(rows);
+  frame.src='preview.html';
+  $('previewTitle').textContent='Dashboard preview · '+group;
+  $('previewPanel').hidden=false;
+  $('previewBody').append(frame);
+  $('previewPanel').scrollIntoView({block:'start'});
 });
