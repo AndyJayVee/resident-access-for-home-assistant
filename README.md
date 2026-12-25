@@ -21,6 +21,10 @@ On Android, you can add the dashboard to your home screen from the Chrome menu.
 
 For resident phone access, configure the [resident HTTPS address](host/DOCS.md#install-the-host-app).
 
+To design the resident web app, choose a group under **Permissions → Design dashboard**. Select Android, iPhone / iPad, Kobo or Desktop. Edit the home title, start screen, card layout and colors. Use the dashboard below the editor to simulate the shared controls. Choose **Save design for devices** when ready. Each group and platform has its own saved design.
+
+Approved devices open the usual resident HTTPS address. The web app detects the platform and loads that group's saved design. The **Device layout** menu overrides detection. To open a specific layout directly, append `?platform=android`, `?platform=ios`, `?platform=kobo` or `?platform=desktop` to the resident address. The Kobo layout is intended for a landscape browser and requires testing on the target firmware.
+
 To share existing dashboards in one step, open **Access settings → Permissions**, select a group (Residents is preselected), and choose **Import dashboard controls**. This imports new, explicitly referenced entities from readable Home Assistant dashboards. Existing permissions take priority. Restricted views, generated dashboards without a card configuration, and unsupported controls may be skipped. This is a one-time import. Run it again for new entities, and remove old permissions manually.
 
 Standard light controls import brightness, a full color picker and adjustable white temperature when the lamp supports them. For previously shared lights, enable the new actions in Permissions for the light and its group.

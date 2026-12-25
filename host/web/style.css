@@ -1,3 +1,18 @@
 *{box-sizing:border-box}body{margin:0;background:#f6f5f1;color:#242725;font:16px/1.45 system-ui,sans-serif}main{max-width:680px;margin:auto;padding:28px 20px 104px}header{color:#626761;font-weight:600}h1{font-size:clamp(2rem,7vw,3rem);margin:.2em 0 .45em;letter-spacing:-.05em}h2{font-size:1.22rem;margin:0 0 .6em}section,form{margin:1rem 0}article,fieldset,form{background:white;border:1px solid #d6d9d3;border-radius:16px;padding:16px;margin:12px 0}label{display:block;margin:10px 0}input,select,button{font:inherit}input:not([type=checkbox]),select{display:block;width:100%;padding:10px;border:1px solid #bbbfb8;border-radius:8px}button{background:#e8eae5;color:inherit;padding:10px 14px;min-height:44px;border:0;border-radius:10px;margin:3px;cursor:pointer}form>button,button[aria-current=true]{background:#29372c;color:white}nav{position:fixed;bottom:0;background:#fff;border-top:1px solid #ddd;width:100%;display:flex;justify-content:center;padding:6px 0 max(6px,env(safe-area-inset-bottom))}nav button{font-size:.85rem;padding:8px}small{color:#535954}summary{cursor:pointer}p[role=status]{white-space:pre-line}button:disabled{opacity:.55}[hidden]{display:none!important}
 
 :focus-visible{outline:3px solid #24613c;outline-offset:3px} nav{flex-wrap:wrap} main{overflow-wrap:anywhere} fieldset{min-width:0} select{max-width:100%}
+:root{--accent:#375947;--wash:#edf3ed;--ink:#20352a}
+:root[data-theme=slate]{--accent:#354f71;--wash:#eaf0f8;--ink:#182d49}
+:root[data-theme=paper]{--accent:#373737;--wash:#f2f2f2;--ink:#171717}
+body{background:var(--wash);color:var(--ink)} header{font-size:.875rem;letter-spacing:.04em}
+#platformLabel{max-width:16rem;font-size:.85rem}#items{display:grid;gap:.7rem;align-items:start}
+#items article{margin:0;min-width:0}#items input[type=color]{height:44px;padding:4px}
+#items .page-tile{text-align:left;background:white;border:1px solid #c9cfc9;border-radius:14px;padding:1rem;font-weight:650;margin:0}
+.page-tile small{display:block;font-weight:400;margin-top:.25rem}
+nav{flex-wrap:nowrap;justify-content:flex-start;overflow-x:auto}nav button{flex:none}
+nav button[aria-current=true],form>button{background:var(--accent);color:white}
+[data-layout=grid] #items{grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr))}
+[data-platform=desktop] main,[data-platform=kobo] main{max-width:960px}
+[data-platform=kobo] nav{position:static;border:0;border-bottom:1px solid #888;padding:4px 8px}
+[data-platform=kobo] body{display:flex;flex-direction:column;background:white}
+[data-platform=kobo] nav{order:-1}[data-platform=kobo] main{width:100%;padding-bottom:12px}

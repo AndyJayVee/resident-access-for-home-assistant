@@ -108,19 +108,44 @@ function closePreview(){
 }
 $('closePreview').onclick=()=>{closePreview();$('openPreview').focus();};
 $('importGroup').onchange=()=>{closePreview();showImportReport();};
-$('openPreview').onclick=run(async()=>{
+let studioRows=[];
+function draft(){
+  return {title:$('designTitle').value.trim(),start:$('designStart').value,layout:$('designLayout').value,theme:$('designTheme').value};
+}
+function paintStudio(){
+  const frame=$('previewBody').querySelector('iframe');
+  if(frame?.contentWindow?.showDashboardPreview){
+    frame.contentWindow.showDashboardPreview(studioRows,draft(),$('designPlatform').value);
+  }
+}
+async function openStudio(){
   closePreview();
-  const request=previewRequest, group=$('importGroup').value;
-  const rows=await api('preview',{group});
+  const request=previewRequest, group=$('importGroup').value, platform=$('designPlatform').value;
+  const [rows,design]=await Promise.all([api('preview',{group}),api('design',{group,platform})]);
   if(request!==previewRequest)return;
+  studioRows=rows;
+  $('designTitle').value=design.title;
+  options($('designStart'),[['','Overview'],...[...new Set(rows.map(r=>r.page))].sort().map(p=>[p,p])]);
+  $('designStart').value=rows.some(r=>r.page===design.start)?design.start:'';
+  $('designLayout').value=design.layout;
+  $('designTheme').value=design.theme;
+  $('designStatus').textContent='';
   const frame=el('iframe');
-  frame.title='Resident dashboard for '+group;
-  frame.width='390';
-  frame.height='580';
-  frame.onload=()=>frame.contentWindow.showDashboardPreview(rows);
+  frame.title='Interactive dashboard for '+group;
+  frame.className='device-'+platform;
+  frame.onload=paintStudio;
   frame.src='preview.html';
-  $('previewTitle').textContent='Dashboard preview · '+group;
+  $('previewTitle').textContent='Design dashboard · '+group;
   $('previewPanel').hidden=false;
   $('previewBody').append(frame);
   $('previewPanel').scrollIntoView({block:'start'});
+}
+$('openPreview').onclick=run(openStudio);
+$('designPlatform').onchange=run(openStudio);
+$('designForm').oninput=()=>{$('designStatus').textContent='Unsaved changes';paintStudio();};
+$('designForm').onsubmit=run(async()=>{
+  const platform=$('designPlatform').value, group=$('importGroup').value, design=draft();
+  await api('save-design',{group,platform,design});
+  if(group===$('importGroup').value && platform===$('designPlatform').value && JSON.stringify(design)===JSON.stringify(draft()))
+    $('designStatus').textContent='Saved for '+group+' · '+$('designPlatform').selectedOptions[0].textContent+'.';
 });

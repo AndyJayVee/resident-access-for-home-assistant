@@ -68,6 +68,24 @@ class AccessTest(unittest.IsolatedAsyncioTestCase):
         await self.post(self.public, "preview", {"group":"Residents"}, 401)
         self.assertEqual(self.ha.calls, [])
 
+    async def test_saved_design_reaches_only_its_group_and_platform(self):
+        profile = {"group":"Residents","platform":"kobo"}
+        design = {"title":"Wall panel","start":"Lights","theme":"paper","layout":"grid"}
+        await self.post(self.admin,"save-design",dict(**profile,design=design))
+        self.assertEqual(await (await self.post(self.admin,"design",profile)).json(),design)
+        for group, platform in [("Guests","kobo"), ("Residents","android")]:
+            result=await (await self.post(self.admin,"design",dict(group=group,platform=platform))).json()
+            self.assertEqual(result["title"],"My home")
+        await self.post(self.admin,"save-design",dict(**profile,design=dict(design,theme="unknown")),400)
+        await self.post(self.public,"dashboard",{"platform":"kobo"},401)
+        self.db.execute("INSERT INTO users(name,grp) VALUES('Andy','Residents')")
+        from server import digest, now
+        self.db.execute("INSERT INTO devices VALUES(?,?,?,?,?,?)",("panel","Kobo","Andy",digest("session"),1,now()+1000))
+        self.headers["Cookie"]=COOKIE+"=session"
+        result=await (await self.post(self.public,"dashboard",{"platform":"kobo","group":"Guests"})).json()
+        self.assertEqual(result,{"rows":[],"design":dict(design,start="")})
+        await self.post(self.public,"save-design",dict(**profile,design=design),404)
+
     async def test_complete_access_lifecycle(self):
         async def admin(op,**body):
             r=await self.post(self.admin,op,body)

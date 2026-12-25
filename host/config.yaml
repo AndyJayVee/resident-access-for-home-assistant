@@ -1,7 +1,7 @@
 name: Resident Access
 slug: resident_access
 description: Choose what each resident can see and control from their phone
-version: 0.5.2
+version: 0.6.0
 arch: [amd64, aarch64]
 startup: application
 boot: auto

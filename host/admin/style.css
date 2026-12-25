@@ -2,3 +2,4 @@
 
 :focus-visible{outline:3px solid #24613c;outline-offset:3px} nav{flex-wrap:wrap} main{overflow-wrap:anywhere} fieldset{min-width:0} select{max-width:100%}
 #previewBody iframe{display:block;width:100%;max-width:390px;border:1px solid #bbbfb8;border-radius:12px;background:white}
+#previewBody iframe{height:620px}#previewBody .device-kobo{max-width:760px;height:auto;aspect-ratio:4/3}#previewBody .device-desktop{max-width:100%;height:520px}

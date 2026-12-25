@@ -87,6 +87,10 @@ def dashboard_rows(db, states, group, device=None):
             result.append({"page":pages.get(entity,{"light":"Lights","climate":"Heating","media_player":"Media"}.get(entity.split(".")[0],"Other")),"entity":entity,"name":state["attributes"].get("friendly_name",entity),
                            "state":state["state"] if "view" in actions else None,"actions":sorted(actions)})
             attrs = state["attributes"]
+            if "view" in actions and "dim" in actions and type(attrs.get("brightness")) is int:
+                result[-1]["brightness"] = round(attrs["brightness"] * 100 / 255)
+            if "view" in actions and "temperature" in actions and type(attrs.get("color_temp_kelvin")) is int:
+                result[-1]["kelvin"] = attrs["color_temp_kelvin"]
             if "temperature" in actions:
                 result[-1]["minKelvin"] = attrs["min_color_temp_kelvin"]
                 result[-1]["maxKelvin"] = attrs["max_color_temp_kelvin"]
@@ -95,6 +99,15 @@ def dashboard_rows(db, states, group, device=None):
                 if isinstance(rgb, (list, tuple)) and len(rgb) == 3 and all(type(v) is int and 0 <= v <= 255 for v in rgb):
                     result[-1]["color"] = "#%02x%02x%02x" % tuple(rgb)
     return result
+
+
+PLATFORMS = ("android", "ios", "kobo", "desktop")
+
+
+def read_design(db, group, platform):
+    check(platform in PLATFORMS)
+    row = db.execute("SELECT design FROM designs WHERE grp=? AND platform=?", (group, platform)).fetchone()
+    return json.loads(row[0]) if row else {"title": "My home", "start": "", "layout": "grid" if platform in ("kobo","desktop") else "list", "theme": "paper" if platform == "kobo" else "sage"}
 
 
 def database(path):
@@ -106,6 +119,7 @@ def database(path):
                                       invitation TEXT, expires INTEGER);
     CREATE TABLE IF NOT EXISTS devices(id TEXT PRIMARY KEY, name TEXT, user TEXT, token TEXT UNIQUE,
                                         approved INTEGER, expires INTEGER);
+    CREATE TABLE IF NOT EXISTS designs(grp TEXT, platform TEXT, design TEXT NOT NULL, PRIMARY KEY(grp,platform));
     CREATE TABLE IF NOT EXISTS import_reports(grp TEXT PRIMARY KEY, report TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS pages(entity TEXT PRIMARY KEY, page TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS rules(entity TEXT, kind TEXT, target TEXT, actions TEXT,
@@ -193,6 +207,18 @@ def routes(db, ha, admin_key, admin=False, ingress_peer="172.30.32.2"):
                 check(re.fullmatch(r"[a-fA-F0-9]{32}", user_id), web.HTTPForbidden)
                 check(await ha.is_admin(user_id), web.HTTPForbidden)
 
+            if op in ("design", "save-design"):
+                group, platform = label(data["group"]), data["platform"]
+                check(platform in PLATFORMS and db.execute("SELECT 1 FROM groups WHERE name=?", (group,)).fetchone())
+                if op == "save-design":
+                    draft = data["design"]
+                    start = draft["start"]
+                    check(isinstance(start, str) and len(start) <= 256)
+                    check(draft["layout"] in ("list", "grid") and draft["theme"] in ("sage","slate","paper"))
+                    design = {"title": label(draft["title"]), "start": start, "layout": draft["layout"], "theme": draft["theme"]}
+                    with db:
+                        db.execute("INSERT OR REPLACE INTO designs VALUES(?,?,?)", (group, platform, json.dumps(design)))
+                return web.json_response(read_design(db, group, platform))
             if op == "preview":
                 group = label(data["group"])
                 check(db.execute("SELECT 1 FROM groups WHERE name=?", (group,)).fetchone())
@@ -306,11 +332,17 @@ def routes(db, ha, admin_key, admin=False, ingress_peer="172.30.32.2"):
         check(row["approved"],web.HTTPForbidden)
         def allowed(entity):
             return permissions(db,entity,row["grp"],row["id"])
-        if op=="home":
+        if op in ("home", "dashboard"):
             states=await ha.states()
             row = db.execute("SELECT d.id,u.grp FROM devices d JOIN users u ON u.name=d.user WHERE d.token=? AND d.approved=1 AND d.expires>?", (token,now())).fetchone()
             check(row,web.HTTPUnauthorized)
-            return web.json_response(dashboard_rows(db, states, row["grp"], row["id"]))
+            rows = dashboard_rows(db, states, row["grp"], row["id"])
+            if op == "dashboard":
+                design = read_design(db, row["grp"], data["platform"])
+                if not any(r["page"] == design["start"] for r in rows):
+                    design["start"] = ""
+                return web.json_response({"rows": rows, "design": design})
+            return web.json_response(rows)
         if op=="act":
             entity, action=data["entity"],data["action"]
             check(ENTITY.fullmatch(entity) and action in SERVICES and action in allowed(entity),web.HTTPForbidden)
