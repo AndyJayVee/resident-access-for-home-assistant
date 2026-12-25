@@ -16,12 +16,11 @@ function applyDesign(next,platform,rows,openStart){
   document.documentElement.dataset.theme=design.theme;
   document.documentElement.dataset.layout=design.layout;
   if(openStart){
-    const start=rows.find(r=>r.page===design.start && isControl(r))||rows.find(r=>r.page===design.start);
-    screen=start && !isControl(start)?'readings':'controls';
-    const startGroups=new Set(rows.filter(r=>r.page===design.start && isControl(r)===isControl(start||{actions:[]})).map(groupName));
-    filter=startGroups.size===1?[...startGroups][0]:'';
-    const dimmer=rows.find(r=>r.actions.includes('dim') && /dimmer/i.test(r.name+' '+r.entity) && /living|woonkamer/i.test([r.room,r.page,r.name,r.entity].join(' ')));
-    drawer=dimmer?.entity||'';settingsOpen=false;
+    const initial=rows.filter(r=>next.start && r.page===next.start);
+    const rooms=new Set(initial.map(roomName)), functions=new Set(initial.map(functionName));
+    filter=rooms.size===1?[...rooms][0]:'';
+    category=functions.size===1?[...functions][0]:'';
+    drawer='';lampExceptions.clear();settingsOpen=false;
   }
 }
 function button(text, fn) {
@@ -56,8 +55,8 @@ function icon(name){
 function el(tag,cls,text){
   const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n;
 }
-let screen='controls', filter='', drawer='', settingsOpen=false, currentRows=[], busy=false;
-const collapsed=new Set();
+let category='', filter='', drawer='', settingsOpen=false, currentRows=[], busy=false;
+const lampExceptions=new Set();
 const preferences={};
 function prefs(){
   const platform=document.documentElement.dataset.platform||'desktop';
@@ -86,8 +85,32 @@ function kind(r){
   if(/power|energy|charg|vermogen|laad/i.test(r.entity))return 'bolt';
   return 'readings';
 }
+function roomName(r){return r.room||'Unassigned';}
+const functionTypes=[
+  ['Lights','light',/^(lights?|lighting|lichten|verlichting)$/i],
+  ['Heating','temp',/^(heating|verwarming|climate|klimaat|danfoss)$/i],
+  ['Curtains','cover',/^(curtains|gordijnen|covers|shades)$/i],
+  ['Ventilation','readings',/^(ventilation|ventilatie)$/i],
+  ['EV charging','bolt',/^(ev charging|laadpaal|laden)$/i],
+  ['Energy','bolt',/^(energy|energie)$/i],
+  ['Batteries','bolt',/^(batteries|batterijen)$/i],
+  ['Media','controls',/^media$/i],
+  ['Automations','automation',/^(automations|automatiseringen|scenes)$/i],
+  ['Switches','switch',/^switches$/i],
+  ['Measurements','readings',/^(measurements|metingen)$/i]
+];
+function functionName(r){
+  const domain=r.entity.split('.')[0];
+  const direct={light:'Lights',cover:'Curtains',climate:'Heating',fan:'Ventilation',media_player:'Media'};
+  if(direct[domain])return direct[domain];
+  const page=functionTypes.find(t=>t[2].test(r.page||''));
+  if(page)return page[0];
+  if(['battery','power','energy'].includes(r.deviceClass))return r.deviceClass==='battery'?'Batteries':'Energy';
+  if(r.page && r.page!==r.room && !/^(overview|home|overzicht|other|overig)$/i.test(r.page))return r.page;
+  return {switch:'Switches',automation:'Automations',script:'Automations',scene:'Automations'}[domain]||'Measurements';
+}
 function groupName(r){
-  if(prefs().grouping==='rooms')return r.room||r.page;
+  if(prefs().grouping==='rooms')return roomName(r);
   if(prefs().grouping==='dashboard')return r.page;
   return {cover:'Curtains and shades',light:'Lights',switch:'Switches',automation:'Automations',temp:'Climate',bolt:'Energy',readings:'Measurements'}[kind(r)];
 }
@@ -109,7 +132,7 @@ function settingsPage(){
     const label=el('label','setting',title),select=el('select');
     choices.forEach(([v,t])=>select.add(new Option(t,v)));select.value=prefs()[key];
     select.onchange=()=>{
-      prefs()[key]=select.value;filter='';collapsed.clear();appearance();
+      prefs()[key]=select.value;appearance();
       if(!preview)try{localStorage.setItem('resident-display-'+document.documentElement.dataset.platform,JSON.stringify(prefs()));}catch{}
     };
     label.append(select);area.append(label);
@@ -185,17 +208,22 @@ function hueColor(hue){
   return '#'+rgb.join('');
 }
 function lampSlider(r,action){
-  const label=el('label','lamp-slider '+action),caption=el('span','scale-caption');
+  const label=el('label','lamp-slider '+action);
   const title={dim:'Dim',color:'Hue',temperature:'White'}[action];
   const output=el('output'),input=el('input');input.type='range';
   input.min=action==='temperature'?r.minKelvin:0;
   input.max=action==='color'?359:action==='dim'?100:r.maxKelvin;
   input.value=action==='color'?hueOf(r.color):action==='dim'?(r.brightness??50):(r.kelvin??Math.round((r.minKelvin+r.maxKelvin)/2));
   input.setAttribute('aria-label',title+' · '+r.name);
-  const update=()=>{output.textContent=input.value+({dim:'%',color:'°',temperature:' K'}[action]);input.setAttribute('aria-valuetext',output.textContent);};
+  const hueNames=['Red','Amber','Yellow','Lime','Green','Mint','Cyan','Azure','Blue','Violet','Purple','Rose'];
+  const update=()=>{
+    output.textContent=action==='color'?hueNames[Math.round(Number(input.value)/30)%12]:input.value+(action==='dim'?'%':' K');
+    input.style.setProperty('--level',((input.value-input.min)/(input.max-input.min)*100)+'%');
+    input.setAttribute('aria-valuetext',output.textContent);
+  };
   update();input.oninput=update;
   input.onchange=()=>command(r,action,action==='color'?hueColor(Number(input.value)):Number(input.value));
-  caption.append(el('span','',title),output);label.append(caption,input);return label;
+  const mark=el('span','slider-mark',action==='dim'?'☀':action==='color'?'◉':'◐');mark.setAttribute('aria-hidden','true');label.append(mark,input,output);return label;
 }
 function lampRow(r){
   const row=el('article','lamp-row');row.dataset.on=r.state==='on';
@@ -213,10 +241,11 @@ function lampRow(r){
   const identity=el('div','lamp-name');identity.append(el('strong','',r.name));
   if(prefs().states==='on'&&r.state!==null)identity.append(el('small','',r.state));
   const settings=r.actions.filter(a=>['dim','color','temperature'].includes(a));
-  const expanded=drawer===r.entity;
+  const groupDimmer=/groep.?sdimmer|group.?dimmer/i.test(r.name+' '+r.entity);
+  const expanded=groupDimmer?lampExceptions.has(r.entity):!lampExceptions.has(r.entity);
   row.append(power,identity);
   if(settings.length){
-    const toggle=button('',()=>{drawer=expanded?'':r.entity;draw(currentRows);});
+    const toggle=button('',()=>{if(lampExceptions.has(r.entity))lampExceptions.delete(r.entity);else lampExceptions.add(r.entity);draw(currentRows);});
     toggle.className='lamp-more';toggle.append(icon('down'));
     toggle.setAttribute('aria-expanded',expanded);
     toggle.setAttribute('aria-label',(expanded?'Collapse ':'Expand ')+r.name);
@@ -297,7 +326,7 @@ function tile(r){
   return card;
 }
 function draw(rows){
-  currentRows=rows;appearance();
+  currentRows=rows;appearance();document.documentElement.dataset.dashboard='ready';
   $('settingsButton').hidden=false;
   $('settingsButton').replaceChildren(icon('settings'));
   $('settingsButton').onclick=()=>{settingsOpen=!settingsOpen;draw(currentRows);};
@@ -308,31 +337,35 @@ function draw(rows){
   $('summary').textContent=settingsOpen?'Personalize this device':rows.length+' shared '+(rows.length===1?'entity':'entities');
   if(settingsOpen){settingsPage();return;}
   const items=$('items'),nav=$('tabs'),filters=$('filters');
+  const navOffset=nav.scrollLeft, roomOffset=filters.scrollLeft;
   items.replaceChildren();nav.replaceChildren();filters.replaceChildren();
-  const writable=rows.filter(isControl),readings=rows.filter(r=>!isControl(r));
-  if(!writable.length&&readings.length)screen='readings';
-  if(!readings.length&&writable.length)screen='controls';
-  for(const [id,title,collection] of [['controls','Controls',writable],['readings','Readings',readings]]){
-    const tab=button('',()=>{screen=id;filter='';drawer='';draw(rows);});
-    tab.append(icon(id),el('span','',title),el('small','',String(collection.length)));
-    tab.disabled=!collection.length;tab.setAttribute('aria-current',screen===id?'page':'false');nav.append(tab);
+  const rooms=[...new Set(rows.map(roomName))].sort((a,b)=>a.localeCompare(b));
+  const available=new Set(rows.map(functionName));
+  const categories=[...new Set([...functionTypes.map(t=>t[0]),...available])].filter(name=>available.has(name));
+  if(!available.has(category))category='';
+  if(!rooms.includes(filter))filter='';
+  filters.setAttribute('aria-label','Filter by room');filters.setAttribute('role','group');
+  nav.setAttribute('aria-label','Filter by function');
+  for(const name of ['',...rooms]){
+    const chip=button(name||'All',()=>{filter=name;drawer='';draw(rows);});
+    chip.setAttribute('aria-pressed',name===filter);filters.append(chip);
   }
-  document.documentElement.dataset.screen=screen;
-  const selected=screen==='controls'?writable:readings;
-  const groups=[...new Set(selected.map(groupName))].sort((a,b)=>Number(/living room|woonkamer/i.test(b))-Number(/living room|woonkamer/i.test(a))||a.localeCompare(b));
-  if(!groups.includes(filter))filter='';
-  if(groups.length>1){
-    for(const name of ['',...groups]){
-      const chip=button(name||'All',()=>{filter=name;drawer='';draw(rows);});
-      chip.setAttribute('aria-pressed',name===filter);filters.append(chip);
-    }
+  for(const name of ['',...categories]){
+    const tab=button('',()=>{category=name;drawer='';draw(rows);});
+    tab.append(icon(name?(functionTypes.find(t=>t[0]===name)?.[1]||'readings'):'controls'),el('span','',name||'All'));
+    tab.setAttribute('aria-current',name===category?'page':'false');nav.append(tab);
   }
-  if(!selected.length)items.append(el('p','empty','No shared devices yet.'));
-  for(const name of groups.filter(n=>!filter||n===filter)){
-    const list=selected.filter(r=>groupName(r)===name);
-    const section=el('section','cluster'),heading=el('h2'),head=button('',()=>{if(collapsed.has(name))collapsed.delete(name);else collapsed.add(name);draw(rows);});
-    head.setAttribute('aria-expanded',!collapsed.has(name));head.append(el('span','',name),el('small','',String(list.length)),icon('down'));heading.append(head);section.append(heading);
-    if(!collapsed.has(name)){const grid=el('div','tiles');list.forEach(r=>grid.append(tile(r)));section.append(grid);}
+  nav.scrollLeft=navOffset;filters.scrollLeft=roomOffset;
+  const selected=rows.filter(r=>(!filter||roomName(r)===filter)&&(!category||functionName(r)===category));
+  document.documentElement.dataset.screen=selected.length && selected.every(r=>!isControl(r))?'readings':'controls';
+  if(!selected.length)items.append(el('p','empty',rows.length?'No shared devices match these filters.':'No shared devices yet.'));
+  const groups=[...new Set(selected.map(groupName))];
+  for(const name of groups){
+    const section=el('section','cluster'),grid=el('div','tiles');
+    section.setAttribute('aria-label',name);
+    if(groups.length>1)section.append(el('div','room-marker',name));
+    selected.filter(r=>groupName(r)===name).forEach(r=>grid.append(tile(r)));
+    section.append(grid);
     items.append(section);
   }
 }
@@ -345,7 +378,7 @@ async function refresh(clear=true) {
     applyDesign(next,platform,rows,!opened || document.documentElement.dataset.platform!==platform);
     opened=true; active=true; $('login').hidden=true;$('logout').hidden=false;$('tabs').hidden=false;
     if(clear)$('status').textContent='';draw(rows);
-  } catch(e){active=false;currentRows=[];opened=false;settingsOpen=false;$('settingsButton').hidden=true;$('settings').hidden=true;$('filters').hidden=true;$('filters').replaceChildren();$('summary').textContent='';$('items').hidden=false;$('items').replaceChildren();$('tabs').hidden=true;$('login').hidden=false;
+  } catch(e){delete document.documentElement.dataset.dashboard;active=false;currentRows=[];opened=false;settingsOpen=false;$('settingsButton').hidden=true;$('settings').hidden=true;$('filters').hidden=true;$('filters').replaceChildren();$('summary').textContent='';$('items').hidden=false;$('items').replaceChildren();$('tabs').hidden=true;$('login').hidden=false;
     $('title').textContent='Welcome home';if(e.code!==401||!clear)$('status').textContent=message(e);
     $('logout').hidden=e.code!==403;
   } finally {inFlight=false;if(!preview && active && selectionChanged){selectionChanged=false;refresh();}}

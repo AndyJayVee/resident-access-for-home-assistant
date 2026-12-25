@@ -95,6 +95,8 @@ def dashboard_rows(db, states, group, device=None):
             if state.get("room"):
                 result[-1]["room"] = state["room"]
             attrs = state["attributes"]
+            if "view" in actions and isinstance(attrs.get("device_class"), str):
+                result[-1]["deviceClass"] = attrs["device_class"]
             if "view" in actions and entity.startswith("cover.") and type(attrs.get("current_position")) is int:
                 result[-1]["position"] = attrs["current_position"]
             if "view" in actions and isinstance(attrs.get("unit_of_measurement"), str):

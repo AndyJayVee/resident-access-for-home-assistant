@@ -126,3 +126,20 @@ nav button{flex:1;justify-content:center;color:#dddccf;min-height:40px}nav butto
 [data-photo=off]{--glass:#f4f5ef;--rim:#c9cdbf;--gold:#536546}
 [data-photo=off] #filters button{background:#f4f5ef}
 [data-photo=off] #filters button[aria-pressed=true]{background:#dce4d0;color:#23301d}
+[data-dashboard=ready] .hero-copy{display:none}
+[data-dashboard=ready] .fixed-menu{position:sticky;z-index:3;top:0;padding:5px 0 7px;background:linear-gradient(180deg,#111b13 70%,#111b13ee);box-shadow:0 6px 12px #111b1326}
+[data-dashboard=ready] main{padding-top:0}
+.fixed-menu .topline{justify-content:center;position:relative;min-height:36px}
+.fixed-menu .gear{position:absolute;right:0}.fixed-menu .brand{font-size:.77rem;letter-spacing:.18em;text-transform:uppercase}
+.fixed-menu #filters{margin:0}.room-marker{font-size:.68rem;letter-spacing:.12em;text-transform:uppercase;color:#ced8c3;margin:10px 0 5px}
+[data-dashboard=ready] nav{position:fixed;left:50%;width:min(calc(100% - 24px),720px);max-width:100%;overflow-x:auto;justify-content:flex-start;flex-wrap:nowrap;scrollbar-width:thin}
+[data-dashboard=ready] nav button{flex:0 0 auto;min-width:55px;gap:4px;padding-inline:11px}
+.lamp-options{gap:2px}.lamp-slider{display:grid;grid-template-columns:16px minmax(0,1fr) 44px;align-items:center;gap:8px;min-height:26px}
+.slider-mark{color:#e4e6d3;font-size:.95rem;text-align:center}.lamp-slider output{text-align:right;font-size:.73rem;font-variant-numeric:tabular-nums}
+.lamp-slider.dim input{--track:linear-gradient(to right,#93a779 0%,#d1ca93 var(--level),#51564b var(--level),#51564b 100%)}
+.lamp-slider input::-webkit-slider-runnable-track{height:9px;border-radius:9px}
+.lamp-slider input::-moz-range-track{height:9px;border-radius:9px}
+.lamp-slider input::-webkit-slider-thumb{height:15px;width:15px;margin-top:-3px}
+.lamp-slider input::-moz-range-thumb{height:14px;width:14px}
+.precise-color{font-size:.7rem}.precise-color:not([open]){justify-self:end}
+[data-photo=off] .fixed-menu{background:#f6f6ef}[data-photo=off] .room-marker,[data-photo=off] .slider-mark{color:#44543f}
