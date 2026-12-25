@@ -86,6 +86,8 @@ def dashboard_rows(db, states, group, device=None):
         if actions:
             result.append({"page":pages.get(entity,{"light":"Lights","climate":"Heating","media_player":"Media"}.get(entity.split(".")[0],"Other")),"entity":entity,"name":state["attributes"].get("friendly_name",entity),
                            "state":state["state"] if "view" in actions else None,"actions":sorted(actions)})
+            if state.get("room"):
+                result[-1]["room"] = state["room"]
             attrs = state["attributes"]
             if "view" in actions and isinstance(attrs.get("unit_of_measurement"), str):
                 result[-1]["unit"] = attrs["unit_of_measurement"]
@@ -233,7 +235,7 @@ def routes(db, ha, admin_key, admin=False, ingress_peer="172.30.32.2"):
             if op == "preview":
                 group = label(data["group"])
                 check(db.execute("SELECT 1 FROM groups WHERE name=?", (group,)).fetchone())
-                return web.json_response(dashboard_rows(db, await ha.states(), group))
+                return web.json_response(dashboard_rows(db, await ha.dashboard_states(), group))
 
             if op == "import-dashboards":
                 group = label(data["group"])
@@ -344,7 +346,7 @@ def routes(db, ha, admin_key, admin=False, ingress_peer="172.30.32.2"):
         def allowed(entity):
             return permissions(db,entity,row["grp"],row["id"])
         if op in ("home", "dashboard"):
-            states=await ha.states()
+            states=await ha.dashboard_states()
             row = db.execute("SELECT d.id,u.grp FROM devices d JOIN users u ON u.name=d.user WHERE d.token=? AND d.approved=1 AND d.expires>?", (token,now())).fetchone()
             check(row,web.HTTPUnauthorized)
             rows = dashboard_rows(db, states, row["grp"], row["id"])
@@ -392,6 +394,9 @@ class HomeAssistant:
     def __init__(self, client, token):
         self.client,self.token=client,token
         self.base="http://supervisor/core/api"
+        self.rooms = {}
+        self.refresh_rooms_at = 0
+        self.room_lock = asyncio.Lock()
 
     async def is_admin(self, user_id):
         # Only the trusted Supervisor ingress listener calls this method.
@@ -446,8 +451,7 @@ class HomeAssistant:
                     skipped += 1
         return found, pages, skipped
 
-    async def catalog(self):
-        states=await self.states()
+    async def registries(self):
         async with self.client.ws_connect(self.base+"/websocket") as ws:
             await ws.receive_json(timeout=8)
             await ws.send_json({"type":"auth","access_token":self.token})
@@ -458,6 +462,26 @@ class HomeAssistant:
                 return reply.get("result",[]) if reply.get("success") else []
             entities=await registry(1,"entity_registry")
             devices=await registry(2,"device_registry")
+            areas=await registry(3,"area_registry")
+        area_names = {a["area_id"]: a["name"] for a in areas}
+        device_areas = {d["id"]: d.get("area_id") for d in devices}
+        self.rooms = {e["entity_id"]: area_names.get(e.get("area_id") or device_areas.get(e.get("device_id"))) for e in entities}
+        self.refresh_rooms_at = time.monotonic() + 300
+        return entities, devices
+
+    async def dashboard_states(self):
+        states = await self.states()
+        async with self.room_lock:
+            if time.monotonic() >= self.refresh_rooms_at:
+                try:
+                    await self.registries()
+                except (ClientError, TimeoutError, web.HTTPBadGateway):
+                    self.refresh_rooms_at = time.monotonic() + 60
+        return [s | {"room": self.rooms.get(s["entity_id"])} for s in states]
+
+    async def catalog(self):
+        states=await self.states()
+        entities, devices = await self.registries()
         mapping={e["entity_id"]:e.get("device_id") for e in entities}
         return [{"id":s["entity_id"],"name":s["attributes"].get("friendly_name",s["entity_id"]),
                  "device":mapping.get(s["entity_id"]),"actions":supported_actions(s)}

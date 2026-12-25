@@ -13,6 +13,9 @@ class FakeHA:
     async def states(self):
         return [{"entity_id":"light.test","state":"off","attributes":{"friendly_name":"Test light","supported_color_modes":["rgb","color_temp"],"min_color_temp_kelvin":2200,"max_color_temp_kelvin":6000}},
                 {"entity_id":"sensor.private","state":"secret","attributes":{}}]
+    async def dashboard_states(self):
+        states = await self.states()
+        return [s | {"room": "Living room"} for s in states]
     async def is_admin(self, user_id):
         return user_id == "a"*32
     async def catalog(self):
@@ -62,6 +65,7 @@ class AccessTest(unittest.IsolatedAsyncioTestCase):
         entry, = config["reports"]["Residents"]["entries"]
         self.assertEqual(entry, {"entity":"light.test","page":"Living room","actions":["dim","view"],"added":True})
         rows = await (await self.post(self.admin, "preview", {"group":"Residents"})).json()
+        self.assertEqual(rows[0]["room"], "Living room")
         self.assertEqual([(r["name"], r["page"], r["actions"]) for r in rows],
                          [("Test light", "Living room", ["dim", "view"])])
         self.assertEqual(await (await self.post(self.admin, "preview", {"group":"Guests"})).json(), [])
