@@ -40,6 +40,19 @@ class AccessTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status,expected,await response.text())
         return response
 
+    async def test_dashboard_import_preserves_existing_restrictions(self):
+        async def dashboards():
+            return ({"light.test": {"view", "on"}, "sensor.private": {"view"}},
+                    {"light.test": "Living room", "sensor.private": "Energy"}, 0)
+        self.ha.dashboard_controls = dashboards
+        await self.post(self.admin, "rule", dict(entity="sensor.private", kind="expose", target="*", actions=[]))
+        for expected in [1, 0]:
+            result = await self.post(self.admin, "import-dashboards", {"group": "Residents"})
+            self.assertEqual((await result.json())["added"], expected)
+        self.assertEqual(self.db.execute("SELECT page FROM pages WHERE entity='light.test'").fetchone()[0], "Living room")
+        self.assertEqual(self.db.execute("SELECT count(*) FROM rules WHERE entity='sensor.private'").fetchone()[0], 1)
+        await self.post(self.public, "import-dashboards", {"group": "Residents"}, 401)
+
     async def test_complete_access_lifecycle(self):
         async def admin(op,**body):
             r=await self.post(self.admin,op,body)

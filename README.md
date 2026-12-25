@@ -21,7 +21,9 @@ On Android, you can add the dashboard to your home screen from the Chrome menu.
 
 For resident phone access, configure the [resident HTTPS address](host/DOCS.md#install-the-host-app).
 
-To share your first light:
+To share existing dashboards in one step, open **Access settings → Permissions**, select a group (Residents is preselected), and choose **Import dashboard controls**. This imports new, explicitly referenced entities from readable Home Assistant dashboards. Existing permissions take priority. Restricted views, generated dashboards without a card configuration, and unsupported controls may be skipped. This is a one-time import. Run it again for new entities, and remove old permissions manually.
+
+To share your first light manually:
 
 1. In **Access settings → Permissions**, choose the light. Under **Choose available actions**, select **view** and **dim**, choose the **Lights** dashboard and save.
 2. Under **Set group permissions**, choose **Residents**, select **view** and **dim**, then save. Phones in this group inherit those permissions. Use **Limit a device** only if a particular phone should do less.

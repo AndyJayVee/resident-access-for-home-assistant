@@ -11,6 +11,8 @@ from pathlib import Path
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
 
+from dashboard_import import collect
+
 ROOT = Path(__file__).parent
 ACTIONS = {
     "light": ["view", "on", "off", "dim"],
@@ -140,6 +142,21 @@ def routes(db, ha, admin_key, admin=False, ingress_peer="172.30.32.2"):
                 check(re.fullmatch(r"[a-fA-F0-9]{32}", user_id), web.HTTPForbidden)
                 check(await ha.is_admin(user_id), web.HTTPForbidden)
 
+            if op == "import-dashboards":
+                group = label(data["group"])
+                check(db.execute("SELECT 1 FROM groups WHERE name=?", (group,)).fetchone())
+                found, pages, skipped = await ha.dashboard_controls()
+                added = 0
+                with db:
+                    for entity, actions in found.items():
+                        if db.execute("SELECT 1 FROM rules WHERE entity=?", (entity,)).fetchone():
+                            continue
+                        value = json.dumps(sorted(actions))
+                        db.executemany("INSERT INTO rules VALUES(?,?,?,?)",
+                                       [(entity, "expose", "*", value), (entity, "group", group, value)])
+                        db.execute("INSERT OR IGNORE INTO pages VALUES(?,?)", (entity, pages[entity]))
+                        added += 1
+                return web.json_response({"added": added, "existing": len(found)-added, "skipped": skipped})
             if op == "config":
                 states, devices = await ha.catalog()
                 return web.json_response({
@@ -147,7 +164,7 @@ def routes(db, ha, admin_key, admin=False, ingress_peer="172.30.32.2"):
                     "devices": [dict(r) for r in db.execute("SELECT id,name,user,approved FROM devices WHERE expires>?",(now(),))],
                     "users": [dict(r) for r in db.execute("SELECT name,grp FROM users")],
                     "rules": [dict(r) | {"actions":json.loads(r["actions"])} for r in db.execute("SELECT * FROM rules")],
-                    "pages":dict(db.execute("SELECT entity,page FROM pages")), "pageNames":PAGES, "haDevices": devices})
+                    "pages":dict(db.execute("SELECT entity,page FROM pages")), "pageNames":sorted(set(PAGES) | {r[0] for r in db.execute("SELECT DISTINCT page FROM pages")}), "haDevices": devices})
             with db:
                 if op == "group":
                     db.execute("INSERT OR IGNORE INTO groups VALUES(?)",(label(data["name"]),))
@@ -181,7 +198,7 @@ def routes(db, ha, admin_key, admin=False, ingress_peer="172.30.32.2"):
                     if kind=="expose":
                         check(target=="*")
                         if "page" in data:
-                            check(data["page"] in PAGES)
+                            check(data["page"] in PAGES or db.execute("SELECT 1 FROM pages WHERE page=?", (data["page"],)).fetchone())
                             db.execute("INSERT OR REPLACE INTO pages VALUES(?,?)",(entity,data["page"]))
                     else:
                         table, col = ("groups","name") if kind=="group" else ("devices","id")
@@ -282,6 +299,40 @@ class HomeAssistant:
         async with self.client.get(self.base+"/states") as res:
             res.raise_for_status()
             return await res.json()
+
+    async def dashboard_controls(self):
+        known = {state["entity_id"] for state in await self.states()}
+        found, pages, skipped = {}, {}, 0
+        async with self.client.ws_connect(self.base+"/websocket") as ws:
+            await ws.receive_json(timeout=8)
+            await ws.send_json({"type": "auth", "access_token": self.token})
+            check((await ws.receive_json(timeout=8))["type"] == "auth_ok", web.HTTPBadGateway)
+            await ws.send_json({"id": 1, "type": "lovelace/dashboards/list"})
+            reply = await ws.receive_json(timeout=15)
+            check(reply.get("success"), web.HTTPBadGateway)
+            paths = {None: "Overview"}
+            for dashboard in reply["result"]:
+                if dashboard.get("require_admin"):
+                    skipped += 1
+                elif dashboard.get("url_path"):
+                    paths[dashboard["url_path"]] = dashboard.get("title") or dashboard["url_path"]
+            for index, path in enumerate(paths, 2):
+                command = {"id": index, "type": "lovelace/config"}
+                if path:
+                    command["url_path"] = path
+                await ws.send_json(command)
+                reply = await ws.receive_json(timeout=20)
+                config = reply.get("result")
+                if isinstance(config, dict) and isinstance(config.get("views"), list):
+                    for view in config["views"]:
+                        local = {}
+                        skipped += collect(view, known, local)
+                        for entity, actions in local.items():
+                            found.setdefault(entity, set()).update(actions)
+                            pages.setdefault(entity, view.get("title") or paths[path])
+                else:
+                    skipped += 1
+        return found, pages, skipped
 
     async def catalog(self):
         states=await self.states()

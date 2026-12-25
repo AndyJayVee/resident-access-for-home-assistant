@@ -37,6 +37,10 @@ function layers(){
 async function load(){
  config=await api('config');$('firstSteps').open=!config.users.length;$('manage').hidden=false;$('unlock').hidden=true;
  options($('haDevice'),[['','Entities without a device'],...Object.entries(config.haDevices).sort((a,b)=>a[1].localeCompare(b[1]))]);entities();
+ const importGroup=$('importGroup');
+ const previousGroup=importGroup.value;
+ options(importGroup,config.groups.map(g=>[g,g]));
+ if(!previousGroup && config.groups.includes('Residents'))importGroup.value='Residents';
  options($('group'),config.groups.map(g=>[g,g]));$('members').replaceChildren();$('devices').replaceChildren();
  for(const u of config.users){const row=el('article'),sel=el('select');sel.setAttribute('aria-label','Group for '+u.name);options(sel,config.groups.map(g=>[g,g]));sel.value=u.grp;
  row.append(el('h2',u.name),sel,btn('Change group',async()=>{await api('membership',{user:u.name,group:sel.value});await load();}));row.append(btn('Remove resident',async()=>{if(confirm('Remove this resident and revoke access on all their devices?')){await api('remove-user',{user:u.name});await load();}}));$('members').append(row);}
@@ -55,3 +59,15 @@ run(async()=>{
   try {await load();}
   catch(err){$('status').textContent='Open this page as a Home Assistant administrator. If your Supervisor cannot verify your account, set an admin passphrase in the app configuration and restart. '+err.message;}
 })();
+
+$('dashboardImport').onclick=run(async()=>{
+  const button=$('dashboardImport');
+  button.disabled=true;
+  $('status').textContent='Reading Home Assistant dashboards…';
+  try {
+    const group=$('importGroup').value;
+    const result=await api('import-dashboards',{group});
+    await load();
+    $('status').textContent='Shared '+result.added+' new entities with '+group+'. Already configured: '+result.existing+'. Restricted or unreadable dashboards, views or cards skipped: '+result.skipped+'.';
+  } finally {button.disabled=false;}
+});
