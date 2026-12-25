@@ -241,26 +241,17 @@ function lampRow(r){
   const identity=el('div','lamp-name');identity.append(el('strong','',r.name));
   if(prefs().states==='on'&&r.state!==null)identity.append(el('small','',r.state));
   const settings=r.actions.filter(a=>['dim','color','temperature'].includes(a));
-  const groupDimmer=/groep.?sdimmer|group.?dimmer/i.test(r.name+' '+r.entity);
-  const expanded=groupDimmer?lampExceptions.has(r.entity):!lampExceptions.has(r.entity);
   row.append(power,identity);
   if(settings.length){
-    const toggle=button('',()=>{if(lampExceptions.has(r.entity))lampExceptions.delete(r.entity);else lampExceptions.add(r.entity);draw(currentRows);});
-    toggle.className='lamp-more';toggle.append(icon('down'));
-    toggle.setAttribute('aria-expanded',expanded);
-    toggle.setAttribute('aria-label',(expanded?'Collapse ':'Expand ')+r.name);
-    row.append(toggle);
-    if(expanded){
-      const panel=el('div','lamp-options');
-      for(const action of ['dim','color','temperature']){
-        if(settings.includes(action))panel.append(lampSlider(r,action));
-      }
-      if(settings.includes('color')){
-        const precise=el('details','precise-color');
-        precise.append(el('summary','','Choose exact color'));adjustable(precise,r,'color');panel.append(precise);
-      }
-      row.append(panel);
+    const panel=el('div','lamp-options');
+    for(const action of ['dim','color','temperature']){
+      if(settings.includes(action))panel.append(lampSlider(r,action));
     }
+    if(settings.includes('color')){
+      const precise=el('details','precise-color');
+      precise.append(el('summary','','Exact color'));adjustable(precise,r,'color');panel.append(precise);
+    }
+    row.append(panel);
   }
   return row;
 }
@@ -325,6 +316,35 @@ function tile(r){
   }
   return card;
 }
+function lightTree(rows){
+  const byId=new Map(rows.map(r=>[r.entity,r])),parent=new Map(),children=new Map();
+  for(const r of rows){
+    for(const id of r.members||[]){
+      if(!byId.has(id)||parent.has(id))continue;
+      let ancestor=r.entity;
+      while(ancestor && ancestor!==id)ancestor=parent.get(ancestor);
+      if(ancestor===id)continue;
+      parent.set(id,r.entity);
+      if(!children.has(r.entity))children.set(r.entity,[]);
+      children.get(r.entity).push(byId.get(id));
+    }
+  }
+  function render(r){
+    const card=tile(r),members=children.get(r.entity);
+    if(!members)return card;
+    const block=el('div','light-family'),expanded=lampExceptions.has(r.entity);
+    const toggle=button('',()=>{if(expanded)lampExceptions.delete(r.entity);else lampExceptions.add(r.entity);draw(currentRows);});
+    toggle.className='member-toggle';toggle.setAttribute('aria-expanded',expanded);
+    toggle.setAttribute('aria-label',(expanded?'Collapse ':'Expand ')+r.name+' · '+members.length+' lights');
+    toggle.append(el('span','',String(members.length)),icon('down'));
+    card.append(toggle);block.append(card);
+    if(expanded){
+      const list=el('div','member-list');members.forEach(child=>list.append(render(child)));block.append(list);
+    }
+    return block;
+  }
+  return {roots:rows.filter(r=>!parent.has(r.entity)),render};
+}
 function draw(rows){
   currentRows=rows;appearance();document.documentElement.dataset.dashboard='ready';
   $('settingsButton').hidden=false;
@@ -359,12 +379,13 @@ function draw(rows){
   const selected=rows.filter(r=>(!filter||roomName(r)===filter)&&(!category||functionName(r)===category));
   document.documentElement.dataset.screen=selected.length && selected.every(r=>!isControl(r))?'readings':'controls';
   if(!selected.length)items.append(el('p','empty',rows.length?'No shared devices match these filters.':'No shared devices yet.'));
-  const groups=[...new Set(selected.map(groupName))];
+  const tree=lightTree(selected);
+  const groups=[...new Set(tree.roots.map(groupName))];
   for(const name of groups){
     const section=el('section','cluster'),grid=el('div','tiles');
     section.setAttribute('aria-label',name);
     if(groups.length>1)section.append(el('div','room-marker',name));
-    selected.filter(r=>groupName(r)===name).forEach(r=>grid.append(tile(r)));
+    tree.roots.filter(r=>groupName(r)===name).forEach(r=>grid.append(tree.render(r)));
     section.append(grid);
     items.append(section);
   }

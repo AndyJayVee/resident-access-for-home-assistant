@@ -12,6 +12,7 @@ from pathlib import Path
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
 
 from dashboard_import import collect
+from light_groups import mirror_members
 
 ROOT = Path(__file__).parent
 ACTIONS = {
@@ -112,6 +113,17 @@ def dashboard_rows(db, states, group, device=None):
                 rgb = attrs.get("rgb_color")
                 if isinstance(rgb, (list, tuple)) and len(rgb) == 3 and all(type(v) is int and 0 <= v <= 255 for v in rgb):
                     result[-1]["color"] = "#%02x%02x%02x" % tuple(rgb)
+    visible = {r["entity"] for r in result if r["entity"].startswith("light.")}
+    by_id = {s["entity_id"]:s for s in states}
+    for r in result:
+        if r["entity"] not in visible:
+            continue
+        state = by_id[r["entity"]]
+        members = state["attributes"].get("entity_id") or state.get("mirror_members", [])
+        if isinstance(members, list):
+            children = [m for m in members if isinstance(m,str) and m in visible and m != r["entity"]]
+            if children:
+                r["members"] = list(dict.fromkeys(children))
     return result
 
 
@@ -408,6 +420,8 @@ class HomeAssistant:
     def __init__(self, client, token):
         self.client,self.token=client,token
         self.base="http://supervisor/core/api"
+        self.mirrors = {}
+        self.refresh_mirrors_at = 0
         self.rooms = {}
         self.refresh_rooms_at = 0
         self.room_lock = asyncio.Lock()
@@ -495,7 +509,28 @@ class HomeAssistant:
                     await self.registries()
                 except (ClientError, TimeoutError, web.HTTPBadGateway):
                     self.refresh_rooms_at = time.monotonic() + 60
-        return [s | {"room": self.rooms.get(s["entity_id"])} for s in states]
+            if time.monotonic() >= self.refresh_mirrors_at:
+                configs = []
+                for state in states:
+                    attrs = state["attributes"]
+                    if not state["entity_id"].startswith("automation.") or state["state"] != "on":
+                        continue
+                    if not re.search(r"dimmer|light.?group", state["entity_id"]+" "+str(attrs.get("friendly_name","")), re.I):
+                        continue
+                    key = attrs.get("id")
+                    if not isinstance(key,str) or not re.fullmatch(r"[a-zA-Z0-9_-]+",key):
+                        continue
+                    try:
+                        async with self.client.get(self.base+"/config/automation/config/"+key) as res:
+                            if res.status == 200:
+                                config = await res.json()
+                                if isinstance(config,dict):
+                                    configs.append(config)
+                    except (TimeoutError, ClientError, ValueError):
+                        continue
+                self.mirrors = mirror_members(configs)
+                self.refresh_mirrors_at = time.monotonic() + 300
+        return [s | {"room": self.rooms.get(s["entity_id"]), "mirror_members":self.mirrors.get(s["entity_id"], [])} for s in states]
 
     async def catalog(self):
         states=await self.states()

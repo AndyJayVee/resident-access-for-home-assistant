@@ -143,3 +143,16 @@ nav button{flex:1;justify-content:center;color:#dddccf;min-height:40px}nav butto
 .lamp-slider input::-moz-range-thumb{height:14px;width:14px}
 .precise-color{font-size:.7rem}.precise-color:not([open]){justify-self:end}
 [data-photo=off] .fixed-menu{background:#f6f6ef}[data-photo=off] .room-marker,[data-photo=off] .slider-mark{color:#44543f}
+/* One surface per room; indented rows share the group dimmer's surface. */
+.cluster{margin:4px 0 11px}.room-marker{margin:6px 1px 3px}
+.tiles{gap:0;border:1px solid var(--rim);border-radius:13px;background:var(--glass);overflow:hidden}
+.tiles .lamp-row,.tiles .cover-row,.tiles .tile{margin:0;border:0!important;border-radius:0;background:transparent!important;padding:4px 9px}
+.tiles>*+*,.member-list>*{border-top:1px solid var(--rim)}
+.lamp-row{grid-template-columns:31px minmax(0,1fr) auto;gap:0 7px;min-height:40px}
+.lamp-options{gap:0;padding:0}.lamp-slider{min-height:21px;gap:6px}.lamp-slider input[type=range]{height:21px}
+.precise-color{font-size:.64rem;line-height:1.2}
+.member-toggle{grid-column:3;grid-row:1;display:flex;align-items:center;gap:2px;min-height:32px;background:transparent;color:inherit;padding:1px 5px;font-size:.74rem}
+.member-toggle svg{width:12px}.member-toggle[aria-expanded=true] svg{transform:rotate(180deg)}
+.member-list{margin-left:17px;border-left:2px solid #aebd8b63}
+.member-list .lamp-row{padding-left:6px}.member-list .lamp-name strong{font-size:.87rem}
+[data-density=roomy] .lamp-row{min-height:54px;padding-block:8px}
