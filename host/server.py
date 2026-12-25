@@ -17,10 +17,11 @@ ROOT = Path(__file__).parent
 ACTIONS = {
     "light": ["view", "on", "off", "dim", "color", "temperature"],
     "switch": ["view", "on", "off"],
+    "cover": ["view", "open", "close", "stop", "position"],
     "automation": ["view", "run", "enable", "disable"],
     "script": ["view", "run"],
 }
-SERVICES = {"on": "turn_on", "off": "turn_off", "enable": "turn_on",
+SERVICES = {"open":"open_cover", "close":"close_cover", "stop":"stop_cover", "position":"set_cover_position", "on": "turn_on", "off": "turn_off", "enable": "turn_on",
             "disable": "turn_off", "color": "turn_on", "temperature": "turn_on", "dim": "turn_on", "run": "turn_on"}
 PAGES = ("Lights","Heating","Ventilation","EV charging","Energy","Batteries","Measurements","Media","Danfoss","Other")
 ENTITY = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
@@ -33,6 +34,11 @@ COLOR_MODES = {"hs", "xy", "rgb", "rgbw", "rgbww"}
 
 def supported_actions(state):
     domain = state["entity_id"].partition(".")[0]
+    if domain == "cover":
+        features = state["attributes"].get("supported_features", 0)
+        if type(features) is not int:
+            return ["view"]
+        return ["view"] + [action for bit, action in ((1,"open"), (2,"close"), (8,"stop"), (4,"position")) if features & bit]
     if domain != "light":
         return ACTIONS.get(domain, ["view"])
     attrs = state["attributes"]
@@ -89,6 +95,8 @@ def dashboard_rows(db, states, group, device=None):
             if state.get("room"):
                 result[-1]["room"] = state["room"]
             attrs = state["attributes"]
+            if "view" in actions and entity.startswith("cover.") and type(attrs.get("current_position")) is int:
+                result[-1]["position"] = attrs["current_position"]
             if "view" in actions and isinstance(attrs.get("unit_of_measurement"), str):
                 result[-1]["unit"] = attrs["unit_of_measurement"]
             if "view" in actions and "dim" in actions and type(attrs.get("brightness")) is int:
@@ -362,7 +370,7 @@ def routes(db, ha, admin_key, admin=False, ingress_peer="172.30.32.2"):
             payload={"entity_id":entity}
             domain=entity.split(".")[0]
             service=SERVICES[action]
-            if action in ("dim", "color", "temperature"):
+            if action in ("dim", "color", "temperature", "open", "close", "stop", "position"):
                 state = next((s for s in await ha.states() if s["entity_id"] == entity), None)
                 row = db.execute("SELECT d.id,u.grp FROM devices d JOIN users u ON u.name=d.user WHERE d.token=? AND d.approved=1 AND d.expires>?", (token,now())).fetchone()
                 check(row and action in allowed(entity), web.HTTPForbidden)
@@ -376,6 +384,10 @@ def routes(db, ha, admin_key, admin=False, ingress_peer="172.30.32.2"):
                 attrs = state["attributes"]
                 check(type(value) is int and attrs["min_color_temp_kelvin"] <= value <= attrs["max_color_temp_kelvin"])
                 payload["color_temp_kelvin"] = value
+            if action == "position":
+                value = data["value"]
+                check(type(value) is int and 0 <= value <= 100)
+                payload["position"] = value
             if action=="dim":
                 value=data["value"]
                 check(type(value) is int and 0<=value<=100)
@@ -418,7 +430,11 @@ class HomeAssistant:
             return await res.json()
 
     async def dashboard_controls(self):
-        known = {state["entity_id"]: supported_actions(state) for state in await self.states()}
+        known = {}
+        for state in await self.states():
+            entity = state["entity_id"]
+            curtain = state["attributes"].get("device_class") == "curtain"
+            known[entity] = supported_actions(state) if not entity.startswith("cover.") or curtain else ["view"]
         found, pages, skipped = {}, {}, 0
         async with self.client.ws_connect(self.base+"/websocket") as ws:
             await ws.receive_json(timeout=8)

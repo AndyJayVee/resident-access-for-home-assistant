@@ -43,6 +43,29 @@ class AccessTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status,expected,await response.text())
         return response
 
+    async def test_curtain_controls_respect_capabilities_position_and_grants(self):
+        from server import digest, now
+        async def states():
+            return [{"entity_id":"cover.curtains", "state":"open", "attributes":{
+                "supported_features":7, "current_position":38, "device_class":"curtain"}}]
+        self.ha.states=states
+        entity="cover.curtains"
+        for kind,target in [("expose","*"), ("group","Residents")]:
+            await self.post(self.admin,"rule",dict(entity=entity,kind=kind,target=target,
+                            actions=["open","stop","close","position","view"]))
+        self.db.execute("INSERT INTO users(name,grp) VALUES('Andy','Residents')")
+        self.db.execute("INSERT INTO devices VALUES(?,?,?,?,?,?)",("phone","Phone","Andy",digest("session"),1,now()+1000))
+        self.headers["Cookie"]=COOKIE+"=session"
+        rows=await (await self.post(self.public,"home",{})).json()
+        self.assertEqual(rows[0]["position"],38)
+        self.assertNotIn("stop",rows[0]["actions"])
+        await self.post(self.public,"act",dict(entity=entity,action="stop"),400)
+        await self.post(self.public,"act",dict(entity=entity,action="position",value=101),400)
+        await self.post(self.public,"act",dict(entity=entity,action="position",value=65))
+        self.assertEqual(self.ha.calls, [("cover","set_cover_position",{"entity_id":entity,"position":65})])
+        await self.post(self.admin,"rule",dict(entity=entity,kind="device",target="phone",actions=["view"]))
+        await self.post(self.public,"act",dict(entity=entity,action="open"),403)
+
     async def test_dashboard_import_preserves_existing_restrictions(self):
         async def dashboards():
             return ({"light.test": {"view", "on"}, "sensor.private": {"view"}},

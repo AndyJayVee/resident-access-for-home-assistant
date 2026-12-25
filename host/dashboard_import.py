@@ -13,7 +13,7 @@ def collect(config, known, found):
 
     def add_control(entity):
         domain = entity.partition(".")[0]
-        if domain == "light" and entity in known:
+        if domain in ("light", "cover") and entity in known:
             add(entity, known[entity])
         else:
             add(entity, TOGGLE.get(domain, ()))
@@ -34,7 +34,7 @@ def collect(config, known, found):
         add(entity)
         if row and isinstance(entity, str) and not card.get("type") and not any(k in card for k in ("tap_action", "hold_action", "double_tap_action")):
             add_control(entity)
-        if card.get("type") in ("light", "tile") and domain == "light" and not any(
+        if ((card.get("type") in ("light", "tile") and domain == "light") or (card.get("type") == "tile" and domain == "cover")) and not any(
                 k in card for k in ("tap_action", "hold_action", "double_tap_action")):
             add_control(entity)
         for key in ("tap_action", "hold_action", "double_tap_action"):
