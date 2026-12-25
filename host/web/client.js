@@ -89,7 +89,7 @@ function roomName(r){return r.room||'Unassigned';}
 const functionTypes=[
   ['Lights','light',/^(lights?|lighting|lichten|verlichting)$/i],
   ['Heating','temp',/^(heating|verwarming|climate|klimaat|danfoss)$/i],
-  ['Curtains','cover',/^(curtains|gordijnen|covers|shades)$/i],
+  ['Other','cover',/^(other|overig|curtains|gordijnen|covers|shades)$/i],
   ['Ventilation','readings',/^(ventilation|ventilatie)$/i],
   ['EV charging','bolt',/^(ev charging|laadpaal|laden)$/i],
   ['Energy','bolt',/^(energy|energie)$/i],
@@ -101,7 +101,7 @@ const functionTypes=[
 ];
 function functionName(r){
   const domain=r.entity.split('.')[0];
-  const direct={light:'Lights',cover:'Curtains',climate:'Heating',fan:'Ventilation',media_player:'Media'};
+  const direct={light:'Lights',cover:'Other',climate:'Heating',fan:'Ventilation',media_player:'Media'};
   if(direct[domain])return direct[domain];
   const page=functionTypes.find(t=>t[2].test(r.page||''));
   if(page)return page[0];

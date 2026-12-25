@@ -66,6 +66,30 @@ class AccessTest(unittest.IsolatedAsyncioTestCase):
         await self.post(self.admin,"rule",dict(entity=entity,kind="device",target="phone",actions=["view"]))
         await self.post(self.public,"act",dict(entity=entity,action="open"),403)
 
+    async def test_full_import_upgrades_lights_and_includes_curtains(self):
+        async def dashboards():
+            return {"light.group":{"view"}}, {"light.group":"Lights"}, 0
+        async def states():
+            return [{"entity_id":"light.group","attributes":{"entity_id":["light.rgb"]}},
+                    {"entity_id":"light.rgb","attributes":{"supported_color_modes":["rgb"]}},
+                    {"entity_id":"cover.window","attributes":{"device_class":"curtain","supported_features":15}},
+                    {"entity_id":"cover.garage","attributes":{"device_class":"garage","supported_features":15}}]
+        self.ha.dashboard_controls=dashboards
+        self.ha.dashboard_states=states
+        for kind,target,actions in [("expose","*",["view"]),("group","Residents",["view"]),("group","Guests",["view","color"])]:
+            await self.post(self.admin,"rule",dict(entity="light.rgb",kind=kind,target=target,actions=actions))
+        self.db.execute("INSERT INTO rules VALUES('light.rgb','device','panel','[]')")
+        for expected in [2,0]:
+            result=await (await self.post(self.admin,"enable-dashboard-controls",{"group":"Residents"})).json()
+            self.assertEqual(result["added"],expected)
+        from server import permissions
+        self.assertIn("color",permissions(self.db,"light.rgb","Residents","phone"))
+        self.assertEqual(permissions(self.db,"light.rgb","Guests","phone"),{"view"})
+        self.assertEqual(permissions(self.db,"light.rgb","Residents","panel"),set())
+        self.assertIn("position",permissions(self.db,"cover.window","Residents","phone"))
+        self.assertFalse(permissions(self.db,"cover.garage","Residents","phone"))
+        await self.post(self.public,"enable-dashboard-controls",{"group":"Residents"},401)
+
     async def test_dashboard_import_preserves_existing_restrictions(self):
         async def dashboards():
             return ({"light.test": {"view", "on"}, "sensor.private": {"view"}},

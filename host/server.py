@@ -84,6 +84,43 @@ def permissions(db, entity, group, device):
     return allowed if limit is None else allowed & limit
 
 
+def full_dashboard_selection(found, pages, states, shared):
+    by_id = {s["entity_id"]: s for s in states}
+    todo = list(found) + list(shared)
+    todo.extend(k for k,s in by_id.items() if k.startswith("cover.") and s["attributes"].get("device_class") == "curtain")
+    selected = {}
+    while todo:
+        entity = todo.pop()
+        if entity in selected or entity not in by_id:
+            continue
+        state = by_id[entity]
+        selected[entity] = supported_actions(state)
+        pages.setdefault(entity, "Lights" if entity.startswith("light.") else "Other")
+        if entity.startswith("cover.") and state["attributes"].get("device_class") == "curtain":
+            pages[entity] = "Other"
+        if entity.startswith("light."):
+            members = state["attributes"].get("entity_id") or state.get("mirror_members", [])
+            if isinstance(members,list):
+                todo.extend(m for m in members if isinstance(m,str) and m.startswith("light."))
+    return selected
+
+
+def enable_for_group(db, entity, group, actions):
+    old = db.execute("SELECT actions FROM rules WHERE entity=? AND kind='expose' AND target='*'",(entity,)).fetchone()
+    exposed = set(json.loads(old[0])) if old else set()
+    newly_exposed = set(actions) - exposed
+    if newly_exposed:
+        # Keep permissions that were previously blocked for other groups blocked.
+        for other,value in db.execute("SELECT target,actions FROM rules WHERE entity=? AND kind='group' AND target!=?",(entity,group)).fetchall():
+            previous = set(json.loads(value))
+            if previous & newly_exposed:
+                db.execute("UPDATE rules SET actions=? WHERE entity=? AND kind='group' AND target=?",
+                           (json.dumps(sorted(previous-newly_exposed)),entity,other))
+    db.executemany("INSERT OR REPLACE INTO rules VALUES(?,?,?,?)", [
+        (entity,"expose","*",json.dumps(sorted(exposed.union(actions)))),
+        (entity,"group",group,json.dumps(sorted(actions)))])
+
+
 def dashboard_rows(db, states, group, device=None):
     pages=dict(db.execute("SELECT entity,page FROM pages"))
     result=[]
@@ -259,10 +296,19 @@ def routes(db, ha, admin_key, admin=False, ingress_peer="172.30.32.2"):
                 check(db.execute("SELECT 1 FROM groups WHERE name=?", (group,)).fetchone())
                 return web.json_response(dashboard_rows(db, await ha.dashboard_states(), group))
 
-            if op == "import-dashboards":
+            if op in ("import-dashboards", "enable-dashboard-controls"):
                 group = label(data["group"])
                 check(db.execute("SELECT 1 FROM groups WHERE name=?", (group,)).fetchone())
                 found, pages, skipped = await ha.dashboard_controls()
+                full = op == "enable-dashboard-controls"
+                if full:
+                    states = await ha.dashboard_states()
+                    shared = {e for e,a in db.execute("SELECT entity,actions FROM rules WHERE kind='group' AND target=?", (group,)) if json.loads(a)}
+                    saved_pages = dict(db.execute("SELECT entity,page FROM pages"))
+                    for e in shared:
+                        if e in saved_pages:
+                            pages.setdefault(e, saved_pages[e])
+                    found = full_dashboard_selection(found, pages, states, shared)
                 entries = []
                 added = 0
                 with db:
@@ -270,6 +316,11 @@ def routes(db, ha, admin_key, admin=False, ingress_peer="172.30.32.2"):
                         existing = bool(db.execute("SELECT 1 FROM rules WHERE entity=?", (entity,)).fetchone())
                         entries.append({"entity": entity, "page": pages[entity], "actions": sorted(actions),
                                         "added": not existing})
+                        if full:
+                            enable_for_group(db,entity,group,actions)
+                            db.execute("INSERT OR IGNORE INTO pages VALUES(?,?)",(entity,pages[entity]))
+                            added += int(not existing)
+                            continue
                         if existing:
                             continue
                         value = json.dumps(sorted(actions))
@@ -278,7 +329,7 @@ def routes(db, ha, admin_key, admin=False, ingress_peer="172.30.32.2"):
                         db.execute("INSERT OR IGNORE INTO pages VALUES(?,?)", (entity, pages[entity]))
                         added += 1
                     db.execute("INSERT OR REPLACE INTO import_reports VALUES(?,?)",
-                               (group, json.dumps({"entries": entries, "time": now(), "skipped": skipped})))
+                               (group, json.dumps({"entries": entries, "time": now(), "skipped": skipped, "full": full})))
                 return web.json_response({"added": added, "existing": len(found)-added, "skipped": skipped})
             if op == "config":
                 states, devices = await ha.catalog()

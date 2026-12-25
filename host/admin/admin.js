@@ -62,18 +62,19 @@ run(async()=>{
   catch(err){$('status').textContent='Open this page as a Home Assistant administrator. If your Supervisor cannot verify your account, set an admin passphrase in the app configuration and restart. '+err.message;}
 })();
 
-$('dashboardImport').onclick=run(async()=>{
-  const button=$('dashboardImport');
+async function importControls(button,full){
   button.disabled=true;
   $('status').textContent='Reading Home Assistant dashboards…';
   try {
     const group=$('importGroup').value;
-    const result=await api('import-dashboards',{group});
+    const result=await api(full?'enable-dashboard-controls':'import-dashboards',{group});
     await load();
     $('importDetails').open=true;
-    $('status').textContent='Shared '+result.added+' new entities with '+group+'. Already configured: '+result.existing+'. Restricted or unreadable dashboards, views or cards skipped: '+result.skipped+'.';
+    $('status').textContent=full?'Enabled all supported controls for '+(result.added+result.existing)+' entities in '+group+'. See Last import for details.':'Shared '+result.added+' new entities with '+group+'. Already configured: '+result.existing+'. Restricted or unreadable dashboards, views or cards skipped: '+result.skipped+'.';
   } finally {button.disabled=false;}
-});
+}
+$('dashboardImport').onclick=run(()=>importControls($('dashboardImport'),false));
+$('enableAll').onclick=run(()=>importControls($('enableAll'),true));
 
 function showImportReport(){
   const report=config.reports[$('importGroup').value];
@@ -94,7 +95,7 @@ function showImportReport(){
     box.append(el('h3',page));
     const list=el('ul');
     for(const entry of entries){
-      const outcome=entry.added?'Added: '+entry.actions.join(', '):'Already configured · permissions kept';
+      const outcome=report.full?'Enabled: '+entry.actions.join(', '):entry.added?'Added: '+entry.actions.join(', '):'Already configured · permissions kept';
       list.append(el('li',(names.get(entry.entity)||entry.entity)+' · '+entry.entity+' · '+outcome));
     }
     box.append(list);

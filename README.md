@@ -29,6 +29,8 @@ To share existing dashboards in one step, open **Access settings → Permissions
 
 Standard light controls import brightness, a full color picker and adjustable white temperature when the lamp supports them. For previously shared lights, enable the new actions in Permissions for the light and its group.
 
+Choose **Enable all dashboard controls + extras** to grant the selected group all actions supported by Resident Access for discovered dashboard entities, their member lights, existing group extras and curtains. Curtains appear under **Other**. The report lists each enabled action. Device-specific restrictions still apply.
+
 To share your first light manually:
 
 1. In **Access settings → Permissions**, choose the light. Under **Choose available actions**, select **view** and **dim**, choose the **Lights** dashboard and save.
